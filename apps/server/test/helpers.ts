@@ -126,7 +126,7 @@ export async function testServer(options: TestServerOptions = {}): Promise<TestS
       for (const m of registry.list())
         if (m.state !== 'completed' && m.state !== 'stopped') await registry.stop(m.id);
       await registry.flush();
-      await built.app.close();
+      await Promise.all([built.app.close(), built.remote.close()]);
       await Promise.all([
         repo.cleanup(),
         rm(home, { recursive: true, force: true }),

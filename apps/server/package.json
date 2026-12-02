@@ -14,7 +14,6 @@
     "tsx": "^4.23.15"
   },
   "dependencies": {
-    "@fastify/cors": "^11.3.1",
     "@fastify/static": "^10.1.7",
     "@suptron/engine-claude": "workspace:*",
     "@suptron/host-github": "workspace:*",

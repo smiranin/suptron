@@ -3,6 +3,7 @@
 export * from './domain/index.js';
 export * from './events/mission-event.js';
 export { DEFAULTS } from './config/defaults.js';
+export * from './config/ships.js';
 export {
   NAME_PATTERN,
   assemblyFileSchema,

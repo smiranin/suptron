@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DEFAULTS } from './defaults.js';
+import { unitShipSchema } from './ships.js';
 
 /** Basename rules for Units, Projects, Assemblies and Slots: lowercase letters, digits and `-`. */
 export const NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
@@ -45,6 +46,7 @@ export const unitFrontmatterSchema = z.object({
   model: z.string().min(1, 'A model is required'),
   mayAskCommander: z.boolean().default(DEFAULTS.unit.mayAskCommander),
   doneCondition: conditionSchema.default([]),
+  ship: unitShipSchema.optional(),
 });
 
 export const unitFileSchema = unitFrontmatterSchema.extend({

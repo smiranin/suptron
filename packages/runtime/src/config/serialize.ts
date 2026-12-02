@@ -213,5 +213,6 @@ export function serializeUnit(unit: UnitFile): string {
     unlessDefault(unit.mayAskCommander, DEFAULTS.unit.mayAskCommander),
   );
   put(frontmatter, 'doneCondition', plainCondition(unit.doneCondition));
+  if (unit.ship) frontmatter.ship = { model: unit.ship.model, colour: unit.ship.colour };
   return formatUnitMarkdown(frontmatter, unit.rules, unit.instructions);
 }

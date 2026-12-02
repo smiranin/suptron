@@ -32,6 +32,35 @@ describe('Unit editor', () => {
     expect(screen.getByTestId('save-button')).toBeDisabled();
   });
 
+  it('chooses a ship and a colour, saves them, and Automatic gives the choice back', async () => {
+    const home = useFakeHome();
+    const user = userEvent.setup();
+    renderApp('/hangar/reviewer', home.live);
+    const models = await screen.findByRole('radiogroup', { name: 'Ship model' });
+    // `reviewer` chose none: its ship follows its ID.
+    expect(screen.getByText('Automatic: follows the ID of the Unit.')).toBeInTheDocument();
+    expect(screen.getByTestId('ship-preview')).toHaveAttribute('alt', 'Zenith, Orange');
+    await user.click(within(models).getByRole('radio', { name: 'Omen' }));
+    await user.click(
+      within(screen.getByRole('radiogroup', { name: 'Ship colour' })).getByRole('radio', {
+        name: 'Green',
+      }),
+    );
+    expect(screen.getByTestId('ship-preview')).toHaveAttribute('alt', 'Omen, Green');
+    await user.click(screen.getByTestId('save-button'));
+    await waitFor(() => expect(home.requestsTo('PUT', '/api/units/reviewer')).toHaveLength(1));
+    expect(
+      (home.requestsTo('PUT', '/api/units/reviewer')[0]!.body as { ship: unknown }).ship,
+    ).toEqual({ model: 'Omen', colour: 'Green' });
+
+    await user.click(screen.getByRole('button', { name: 'Automatic' }));
+    expect(screen.getByTestId('ship-preview')).toHaveAttribute('alt', 'Zenith, Orange');
+    await waitFor(() => expect(screen.getByTestId('save-button')).toBeEnabled());
+    await user.click(screen.getByTestId('save-button'));
+    await waitFor(() => expect(home.requestsTo('PUT', '/api/units/reviewer')).toHaveLength(2));
+    expect(home.requestsTo('PUT', '/api/units/reviewer')[1]!.body).not.toHaveProperty('ship');
+  });
+
   it('offers Reload and Overwrite on a conflict', async () => {
     const home = useFakeHome();
     const user = userEvent.setup();

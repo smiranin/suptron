@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { loadConfig as defaultLoadConfig, type LoadedConfig } from '../config/load.js';
+import { absoluteUserPath } from '../config/paths.js';
 import type { AssemblyFile } from '../config/schemas.js';
 import { buildSnapshot, readStoredSnapshot, type MissionSnapshot } from '../config/snapshot.js';
 import { unitsOfSlot } from '../config/usage.js';
@@ -180,7 +181,7 @@ export class MissionRegistry {
     return {
       summary: structuredClone(recovered.summary),
       assembly: entry.assembly,
-      snapshot: null,
+      snapshot: entry.snapshot,
       slots: structuredClone(recovered.slots),
       sideSlots: structuredClone(recovered.sideSlots ?? []),
       transcriptLost: true,
@@ -277,17 +278,22 @@ export class MissionRegistry {
         message: `Use at most ${MISSION_TITLE_MAX_LENGTH} characters`,
       });
     }
+    // A Task location is kept as the absolute path it stands for, `~` expanded.
+    const task: MissionTask =
+      input.task.kind === 'path'
+        ? { kind: 'path', path: absoluteUserPath(input.task.path) }
+        : input.task;
     let taskIsFile = false;
-    if (input.task.kind === 'path') {
+    if (task.kind === 'path') {
       try {
-        taskIsFile = (await stat(resolve(input.task.path))).isFile();
+        taskIsFile = (await stat(task.path)).isFile();
       } catch {
         issues.push({
           field: 'taskPath',
-          message: `The Task location does not exist: ${input.task.path}`,
+          message: `The Task location does not exist: ${task.path}`,
         });
       }
-    } else if (input.task.text.trim() === '') {
+    } else if (task.text.trim() === '') {
       issues.push({ field: 'taskText', message: 'The Task text is empty' });
     }
     for (const folder of project?.profile
@@ -303,16 +309,13 @@ export class MissionRegistry {
     const snapshot = buildSnapshot(profile, document, units, input.mayAskCommander ?? {});
     const workItemId = input.workItemId?.trim() || undefined;
     const id = (this.deps.newId ?? randomUUID)();
-    const task = input.task;
 
     // Every Mission has its folder before the Workspace opens: kind `none` works in it (FR-11).
     const missionDir = await createMissionFolder(this.deps.home, id);
     let workspace: Workspace;
     try {
       const taskPath =
-        task.kind === 'path'
-          ? resolve(task.path)
-          : await storeTaskText(this.deps.home, id, task.text);
+        task.kind === 'path' ? task.path : await storeTaskText(this.deps.home, id, task.text);
       workspace = await openWorkspace(
         profile,
         {

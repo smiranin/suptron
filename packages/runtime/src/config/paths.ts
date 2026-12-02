@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 export const HANGAR_DIR = 'hangar';
 export const PROJECTS_DIR = 'projects';
@@ -11,6 +11,20 @@ export const LEDGER_FILE = 'active.json';
 export const SESSION_COSTS_FILE = 'session-costs.json';
 /** A Task given as text is stored under this name in the Mission folder. */
 export const MISSION_TASK_FILE = 'task.md';
+
+/** The sign of the user's home folder at the start of a path, as a shell writes it. */
+const HOME_SIGN = '~';
+
+/**
+ * Makes a path typed by the Commander absolute: `~` and a leading `~/` stand for the user's home
+ * folder, as in a shell, and a relative path resolves against the working folder of the server.
+ * `~name/` is left as it is, since another user's home is not looked up.
+ */
+export function absoluteUserPath(path: string, userHome: string = homedir()): string {
+  if (path === HOME_SIGN) return userHome;
+  if (path.startsWith(`${HOME_SIGN}/`)) return join(userHome, path.slice(HOME_SIGN.length + 1));
+  return resolve(path);
+}
 
 export function defaultConfigHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.SUPTRON_HOME && env.SUPTRON_HOME.trim() !== ''

@@ -16,11 +16,18 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { testServer, type TestServer } from './helpers.js';
 
+/** The `ping` heartbeat of the stream: a sign of life, never a Mission event. */
+const PING = 'ping';
+
+/**
+ * Reads the event stream until `count` Mission events or resyncs and `pings` heartbeats arrived.
+ * A `ping` is never counted as a Mission event; the names of the skipped events are kept apart.
+ */
 async function readSse(
   url: string,
   count: number,
-  timeoutMs = 5000,
-): Promise<{ ids: string[]; events: string[]; data: MissionEvent[] }> {
+  { timeoutMs = 5000, pings = 0 }: { timeoutMs?: number; pings?: number } = {},
+): Promise<{ ids: string[]; events: string[]; data: MissionEvent[]; skipped: string[] }> {
   const controller = new AbortController();
   const response = await fetch(url, { signal: controller.signal });
   const reader = response.body!.getReader();
@@ -28,10 +35,12 @@ async function readSse(
   let buffer = '';
   const ids: string[] = [];
   const names: string[] = [];
+  const skipped: string[] = [];
   const data: MissionEvent[] = [];
   const deadline = Date.now() + timeoutMs;
   while (
-    data.length + names.filter((n) => n === 'resync').length < count &&
+    (data.length + names.filter((n) => n === 'resync').length < count ||
+      skipped.filter((n) => n === PING).length < pings) &&
     Date.now() < deadline
   ) {
     const { value, done } = await reader.read();
@@ -49,12 +58,16 @@ async function readSse(
         else if (line.startsWith('event: ')) name = line.slice(7);
         else if (line.startsWith('data: ')) payload = line.slice(6);
       }
+      if (name === PING) {
+        skipped.push(name);
+        continue;
+      }
       names.push(name);
       if (name === 'message') data.push(JSON.parse(payload));
     }
   }
   controller.abort();
-  return { ids, events: names, data };
+  return { ids, events: names, data, skipped };
 }
 
 describe('Missions routes', () => {
@@ -372,6 +385,14 @@ describe('Missions routes', () => {
     ).toBe(true);
   });
 
+  it('sends its heartbeat as a ping event a page can see', async () => {
+    const address = await s.app.listen({ host: '127.0.0.1', port: 0 });
+    // The test server beats every 50 ms; three beats arrive well within the timeout.
+    const stream = await readSse(`${address}/api/events`, 0, { pings: 3 });
+    expect(stream.skipped.filter((name) => name === 'ping').length).toBeGreaterThanOrEqual(3);
+    expect(stream.data).toEqual([]);
+  });
+
   it('exposes interrupted Missions recovered from the ledger', async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -410,7 +431,7 @@ describe('Missions routes', () => {
     expect(
       (await second.app.inject({ method: 'DELETE', url: `/api/missions/${id}` })).statusCode,
     ).toBe(204);
-    await second.app.close();
+    await Promise.all([second.app.close(), second.remote.close()]);
     release();
   });
 

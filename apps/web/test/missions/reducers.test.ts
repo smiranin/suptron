@@ -757,6 +757,48 @@ describe('the picture of a Mission', () => {
     return detail;
   }
 
+  it('carries the ship a Unit chose to each of its Slots', () => {
+    const detail = runningDetail();
+    detail.ships = { reviewer: { model: 'Omen', colour: 'Green' } };
+    const state = ready(initMissionPage(detail));
+    expect(slotPiece(state, 'reviewer').chosenShip).toEqual({ model: 'Omen', colour: 'Green' });
+    expect(slotPiece(state, 'implementer').chosenShip).toBeUndefined();
+  });
+
+  it('names the Slots the work came back from', () => {
+    expect(slotPiece(ready(initMissionPage(stoppedDetail())), 'implementer').returnedFrom).toEqual(
+      [],
+    );
+    const running = ready(initMissionPage(runningDetail()));
+    expect(slotPiece(running, 'implementer').returnedFrom).toEqual(['reviewer']);
+    expect(slotPiece(running, 'reviewer').returnedFrom).toEqual([]);
+
+    const twice = runningDetail();
+    twice.slots.find((s) => s.name === 'tester')!.loops = 1;
+    expect(slotPiece(ready(initMissionPage(twice)), 'implementer').returnedFrom).toEqual([
+      'reviewer',
+      'tester',
+    ]);
+
+    // The tester's round sets the reviewer's count back to zero: only the tester remains.
+    const later = ready(
+      play(
+        initMissionPage(runningDetail()),
+        [
+          {
+            type: 'slot.started',
+            slot: 'implementer',
+            attempt: 1,
+            loopIteration: 1,
+            loopFrom: 'tester',
+          },
+        ],
+        12,
+      ),
+    );
+    expect(slotPiece(later, 'implementer').returnedFrom).toEqual(['tester']);
+  });
+
   it('gives a Sub-pilot idle, running and done from the calls of the Slot', () => {
     let state: MissionPageState = initMissionPage(detailWithChildren());
     const subPilot = () => slotPiece(ready(state), 'tester').subPilots[0];

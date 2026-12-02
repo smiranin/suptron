@@ -4,6 +4,7 @@ import type {
   Issue,
   ProfileFile,
   UnitFile,
+  WorkspaceKind,
 } from '@suptron/runtime/browser';
 
 export interface UnitItem {
@@ -47,6 +48,19 @@ export interface AssemblyDetail {
   status: AssemblyStatus;
   issues: { errors: Issue[]; warnings: Issue[] };
   activeMissions: number;
+}
+
+/** What the Start screen of a Remote may know: the Projects and the Assemblies to launch. */
+export interface StartOptions {
+  projects: StartOptionsProject[];
+}
+
+export interface StartOptionsProject {
+  name: string;
+  /** `none`, `folder` or `repository`: decides whether a Checkout is picked. */
+  workspace: WorkspaceKind;
+  /** Only the Assemblies that can be launched. */
+  assemblies: { name: string; title: string }[];
 }
 
 export interface CheckoutItem {

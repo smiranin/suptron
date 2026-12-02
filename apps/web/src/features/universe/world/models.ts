@@ -9,6 +9,12 @@ import {
   TorusGeometry,
   Vector3,
 } from 'three';
+import {
+  SHIP_COLOURS,
+  SHIP_MODELS,
+  type ShipColour,
+  type ShipModel,
+} from '@suptron/runtime/browser';
 import { WORLD } from './world';
 
 const QUARTER_TURN = Math.PI / 2;
@@ -201,44 +207,20 @@ export const MODEL_FILES = {
 /** The name of a model file of the world. */
 export type ModelName = keyof typeof MODEL_FILES;
 
-/** The colours every ship of the pack is painted in. */
-export const SHIP_COLOURS = ['Blue', 'Green', 'Orange', 'Purple', 'Red'] as const;
-
-/** A colour a ship is painted in. */
-export type ShipColour = (typeof SHIP_COLOURS)[number];
-
-/** The ships of the pack; each is one model painted in any of `SHIP_COLOURS`. */
-const SHIP_NAMES = [
-  'Bob',
-  'Challenger',
-  'Dispatcher',
-  'Executioner',
-  'Imperial',
-  'Insurgent',
-  'Omen',
-  'Pancake',
-  'Spitfire',
-  'Striker',
-  'Zenith',
-] as const;
-
-/** The model file of the ship `name`, painted in `colour`. */
-function shipFile(name: string, colour: ShipColour): ModelFile {
+/** The model file of the ship `model`, painted in `colour`. */
+function shipFile(model: ShipModel, colour: ShipColour): ModelFile {
   return {
-    url: shape(name),
+    url: shape(model),
     fit: { span: WORLD.sizes.ship.span, stand: 'centre' },
     // A ship of the pack has one material; it takes the picture of its colour.
-    pictures: { Texture: picture(`${name}_${colour}`) },
+    pictures: { Texture: picture(`${model}_${colour}`) },
   };
 }
 
-/** The ship models a Unit can fly, in every colour; `shipFor` picks one. Noses point along +z. */
-export const SHIP_FILES: readonly Readonly<Record<ShipColour, ModelFile>>[] = SHIP_NAMES.map(
-  (name) => ({
-    Blue: shipFile(name, 'Blue'),
-    Green: shipFile(name, 'Green'),
-    Orange: shipFile(name, 'Orange'),
-    Purple: shipFile(name, 'Purple'),
-    Red: shipFile(name, 'Red'),
-  }),
-);
+/** The model file of every ship a Unit can fly, in every colour. Noses point along +z. */
+export const SHIP_FILES = Object.fromEntries(
+  SHIP_MODELS.map((model) => [
+    model,
+    Object.fromEntries(SHIP_COLOURS.map((colour) => [colour, shipFile(model, colour)])),
+  ]),
+) as Readonly<Record<ShipModel, Readonly<Record<ShipColour, ModelFile>>>>;

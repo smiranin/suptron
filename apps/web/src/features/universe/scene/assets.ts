@@ -16,7 +16,7 @@ import {
   type ModelFit,
   type ModelName,
 } from '../world/models';
-import { shipFor } from '../world/ships';
+import { shipsOfSlots, type ShipSlot } from '../world/ships';
 
 /** A model ready to draw: its shape and the picture for each of its parts. */
 export interface PaintedShape {
@@ -30,8 +30,8 @@ export interface PaintedShape {
 export interface LoadedAssets {
   /** A model, with a fresh copy of its shape that the caller owns and disposes. */
   model(name: ModelName): PaintedShape;
-  /** The ship the Unit flies, with a fresh copy of its shape that the caller owns and disposes. */
-  ship(unitName: string): PaintedShape;
+  /** The ship the Slot flies, with a fresh copy of its shape that the caller owns and disposes. */
+  ship(slotName: string): PaintedShape;
   /** Frees everything that was loaded. */
   dispose(): void;
 }
@@ -159,17 +159,14 @@ async function loadAll<T>(
 }
 
 /**
- * Loads what the world names for a Mission flown by `unitNames`: every model, and the ships of
- * those Units only, each in its colour. Each model is fitted into the world. When any file fails,
+ * Loads what the world names for a Mission of `slots`: every model, and the ship of each Slot
+ * only, in the colour `shipsOfSlots` gives it. Each model is fitted into the world. When any file fails,
  * what did load is freed and the promise rejects: the page then shows the clock. A caller that no
  * longer needs the result disposes it.
  */
-export async function loadAssets(unitNames: readonly string[]): Promise<LoadedAssets> {
+export async function loadAssets(slots: readonly ShipSlot[]): Promise<LoadedAssets> {
   const shipFiles = new Map(
-    unitNames.map((unit) => {
-      const choice = shipFor(unit);
-      return [unit, SHIP_FILES[choice.model]![choice.colour]];
-    }),
+    [...shipsOfSlots(slots)].map(([slot, ship]) => [slot, SHIP_FILES[ship.model][ship.colour]]),
   );
   const files: ModelFile[] = [...Object.values(MODEL_FILES), ...shipFiles.values()];
   const shapeLoader = new GLTFLoader();
@@ -227,7 +224,7 @@ export async function loadAssets(unitNames: readonly string[]): Promise<LoadedAs
         paint(file),
       ]),
     );
-    ships = new Map([...shipFiles].map(([unit, file]) => [unit, paint(file)]));
+    ships = new Map([...shipFiles].map(([slot, file]) => [slot, paint(file)]));
   } catch (error) {
     for (const geometry of fitted) geometry.dispose();
     for (const picture of pictures.values()) picture.dispose();
@@ -245,9 +242,9 @@ export async function loadAssets(unitNames: readonly string[]): Promise<LoadedAs
 
   return {
     model: (name) => copy(models.get(name)!),
-    ship(unitName) {
-      const shape = ships.get(unitName);
-      if (!shape) throw new Error(`The ship of ${unitName} was not loaded`);
+    ship(slotName) {
+      const shape = ships.get(slotName);
+      if (!shape) throw new Error(`The ship of Slot ${slotName} was not loaded`);
       return copy(shape);
     },
     dispose() {

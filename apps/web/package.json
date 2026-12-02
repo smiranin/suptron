@@ -4,8 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:remote": "vite --mode remote",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "ship-previews": "node scripts/ship-previews/render.mjs",
     "typecheck": "tsc"
   },
   "devDependencies": {

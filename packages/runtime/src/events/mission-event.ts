@@ -221,6 +221,12 @@ type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : n
 /** A MissionEvent before the registry stamps its `seq`. */
 export type MissionEventInput = DistributiveOmit<MissionEvent, 'seq'>;
 
+/**
+ * How often the event stream sends its `ping` event. The server sends it at this interval and a
+ * page treats a stream without any sign of life for longer than a multiple of it as dead.
+ */
+export const EVENT_STREAM_HEARTBEAT_MS = 15_000;
+
 /** Event types the global stream forwards (everything but the per-Slot agent and Check traffic). */
 export const GLOBAL_STREAM_EVENT_TYPES: ReadonlySet<MissionEventType> = new Set<MissionEventType>([
   'mission.started',

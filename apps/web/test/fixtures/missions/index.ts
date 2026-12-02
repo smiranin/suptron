@@ -62,6 +62,7 @@ export function runningDetail(id = 'm-running'): MissionDetail {
   return {
     summary: summary(id, { startedAt: '2026-10-23T10:00:00.000Z' }),
     assembly: primaryAssembly(),
+    ships: {},
     slots: records({
       analyst: {
         attempts: 1,
@@ -145,6 +146,7 @@ export function waitingDetail(id = 'm-waiting'): MissionDetail {
       workItemId: 'ABC-7',
     }),
     assembly: primaryAssembly(),
+    ships: {},
     slots: records({ analyst: { attempts: 1 } }),
     sideSlots: [],
     transcript: [
@@ -173,6 +175,7 @@ export function attentionDetail(id = 'm-attention'): MissionDetail {
       startedAt: '2026-10-23T09:00:00.000Z',
     }),
     assembly: primaryAssembly(),
+    ships: {},
     slots: records({
       analyst: { attempts: 1, lastOutput: 'ok' },
       implementer: { attempts: 4, lastOutput: 'implemented' },
@@ -234,6 +237,7 @@ export function completedDetail(id = 'm-completed'): MissionDetail {
       pr: { number: 42, url: 'https://github.com/me/my-app/pull/42' },
     }),
     assembly: primaryAssembly(),
+    ships: {},
     slots: records({
       analyst: { attempts: 1, lastOutput: 'ok' },
       implementer: { attempts: 2, lastOutput: 'ok' },
@@ -267,6 +271,7 @@ export function stoppedDetail(id = 'm-stopped'): MissionDetail {
       startedAt: '2026-10-23T07:00:00.000Z',
     }),
     assembly: primaryAssembly(),
+    ships: {},
     slots: records({ analyst: { attempts: 1, lastOutput: 'ok' }, implementer: { attempts: 1 } }),
     sideSlots: [],
     transcript: [
@@ -292,6 +297,7 @@ export function interruptedDetail(id = 'm-interrupted'): MissionDetail {
       startedAt: '2026-10-23T06:00:00.000Z',
     }),
     assembly: primaryAssembly(),
+    ships: {},
     slots: records({ analyst: { attempts: 1, lastOutput: 'ok' }, implementer: { attempts: 1 } }),
     sideSlots: [],
     transcript: [],
@@ -329,6 +335,7 @@ export function completedNoneDetail(id = 'm-brief'): MissionDetail {
       cost: { usd: 0.2, inputTokens: 6000, outputTokens: 1500, estimated: true },
     }),
     assembly: briefAssembly(),
+    ships: {},
     slots: briefRecords({
       researcher: { attempts: 1, lastOutput: 'three sources' },
       'brief-writer': { attempts: 1, lastOutput: 'brief written' },
@@ -366,6 +373,7 @@ export function runningFolderDetail(id = 'm-notes'): MissionDetail {
       startedAt: '2026-10-23T12:00:00.000Z',
     }),
     assembly: briefAssembly(),
+    ships: {},
     slots: briefRecords({ researcher: { attempts: 1 } }),
     sideSlots: [],
     transcript: [{ execution: { slot: 'researcher', attempt: 1 }, entries: [], dropped: 0 }],

@@ -9,7 +9,8 @@ import { useState } from 'react';
 import { missionsApi } from '../../../api/missions';
 import type { ReadyMissionState } from '../model/types';
 
-interface Draft {
+/** What the Commander has given for one question so far: chosen options and a free answer. */
+export interface Draft {
   chosen: string[];
   other: string;
 }

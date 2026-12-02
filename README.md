@@ -58,8 +58,8 @@ packages/
   host-github/     RepoHost on the gh CLI
   ui/              design tokens, bundled fonts and shadcn/ui primitives for apps/web
 apps/
-  server/          composition root: Fastify REST + SSE on 127.0.0.1:4777, serves apps/web/dist
-  web/             Vite + React + TanStack Router + Tailwind single-page application
+  server/          composition root: Fastify REST + SSE on 127.0.0.1:4777 (full view) and 127.0.0.1:4778 (Remote), serves apps/web/dist
+  web/             Vite + React + TanStack Router + Tailwind: the full view and the Remote, two pages of one build
 docs/              glossary, ADRs, SPECs and PLANs
 ```
 
@@ -86,20 +86,21 @@ mise run dev          # server + web UI in watch mode
 
 All everyday commands go through mise (`mise tasks` lists them):
 
-| Task                  | What it does                                                 |
-| --------------------- | ------------------------------------------------------------ |
-| `mise run setup:all`  | Check prerequisites and install dependencies                 |
-| `mise run dev`        | Server and web UI in watch mode                              |
-| `mise run dev:server` | Server only                                                  |
-| `mise run dev:web`    | Web UI only (proxies `/api` to the server)                   |
-| `mise run demo`       | A demo voyage Mission on a fake Engine, in a fresh temp home |
-| `mise run build`      | Build everything                                             |
-| `mise run start`      | Build, then run the server that serves the built UI          |
-| `mise run typecheck`  | Type-check every package                                     |
-| `mise run test`       | Run all tests once (`test:watch` for watch mode)             |
-| `mise run lint`       | ESLint over the workspace                                    |
-| `mise run format`     | Prettier over the workspace                                  |
-| `mise run check`      | Typecheck, lint, format check and tests: run before a commit |
+| Task                  | What it does                                                   |
+| --------------------- | -------------------------------------------------------------- |
+| `mise run setup:all`  | Check prerequisites and install dependencies                   |
+| `mise run dev`        | Server and web UI in watch mode                                |
+| `mise run dev:server` | Server only                                                    |
+| `mise run dev:web`    | Web UI only (proxies `/api` to the server)                     |
+| `mise run dev:remote` | The Remote on `http://localhost:5174`, beside a running server |
+| `mise run demo`       | A demo voyage Mission on a fake Engine, in a fresh temp home   |
+| `mise run build`      | Build everything                                               |
+| `mise run start`      | Build, then run the server that serves the built UI            |
+| `mise run typecheck`  | Type-check every package                                       |
+| `mise run test`       | Run all tests once (`test:watch` for watch mode)               |
+| `mise run lint`       | ESLint over the workspace                                      |
+| `mise run format`     | Prettier over the workspace                                    |
+| `mise run check`      | Typecheck, lint, format check and tests: run before a commit   |
 
 ## Configuration home
 
@@ -152,10 +153,11 @@ editor" runs `SUPTRON_EDITOR` (default `code --goto {path}`, falling back to `op
 
 ## Environment variables
 
-| Variable                  | Meaning                                                                        |
-| ------------------------- | ------------------------------------------------------------------------------ |
-| `SUPTRON_HOME`            | Configuration home (default `~/.suptron`)                                      |
-| `SUPTRON_PORT`            | Server port (default `4777`)                                                   |
-| `SUPTRON_EDITOR`          | Command template for "Open in editor"                                          |
-| `SUPTRON_CI_POLL_SECONDS` | Polling interval of the `ci_green` Check (default 15)                          |
-| `ANTHROPIC_API_KEY`       | Optional: bill the Engine to an API key instead of the local Claude Code login |
+| Variable                  | Meaning                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------- |
+| `SUPTRON_HOME`            | Configuration home (default `~/.suptron`)                                        |
+| `SUPTRON_PORT`            | Server port (default `4777`)                                                     |
+| `SUPTRON_REMOTE_PORT`     | Port of the door of the Remote (default `4778`); must differ from `SUPTRON_PORT` |
+| `SUPTRON_EDITOR`          | Command template for "Open in editor"                                            |
+| `SUPTRON_CI_POLL_SECONDS` | Polling interval of the `ci_green` Check (default 15)                            |
+| `ANTHROPIC_API_KEY`       | Optional: bill the Engine to an API key instead of the local Claude Code login   |

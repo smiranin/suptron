@@ -1,5 +1,6 @@
 import type { MissionDetail, MissionSummary, MissionTask } from '@suptron/runtime/browser';
 import { HttpError, NotFoundError, request } from './client';
+import type { StartOptions } from './types';
 
 export type StartIssueField =
   | 'taskPath'
@@ -35,29 +36,57 @@ export interface StartMissionRequest {
   workItemId?: string;
   /** Only for a repository Project. */
   checkoutPath?: string;
-  mayAskCommander: Record<string, boolean>;
+  /** Absent: every Slot asks the Commander as its Assembly says. */
+  mayAskCommander?: Record<string, boolean>;
 }
 
-/** A Side Slot action; a 409 becomes WorkspaceBusyError or an Error with the server's message. */
-async function sideSlotAction(id: string, name: string, action: 'stop' | 'run'): Promise<void> {
+/** The server refused an action on a Mission (`409`); `message` is the server's reason. */
+export class MissionRefusedError extends Error {
+  constructor(
+    readonly reason: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'MissionRefusedError';
+  }
+}
+
+/**
+ * Runs an action on a Mission and turns a `409` into the error that says why: `workspace_busy`
+ * becomes WorkspaceBusyError, any other reason a MissionRefusedError with the server's message,
+ * or `fallback` when the body carries none.
+ */
+async function refusable<T>(action: () => Promise<T>, fallback: string): Promise<T> {
   try {
-    await request<void>(
-      `/api/missions/${encodeURIComponent(id)}/side-slots/${encodeURIComponent(name)}/${action}`,
-      { method: 'POST' },
-    );
+    return await action();
   } catch (error) {
     if (error instanceof HttpError && error.status === 409) {
       const body = error.body as { reason?: string; message?: string; missionId?: string };
       if (body?.reason === 'workspace_busy') throw new WorkspaceBusyError(body.missionId ?? '');
-      throw new Error(body?.message ?? `The Side Slot cannot ${action}`, { cause: error });
+      throw new MissionRefusedError(body?.reason ?? '', body?.message ?? fallback);
     }
     throw error;
   }
 }
 
+/** The address of a Mission, or of one of its actions. */
+function missionPath(id: string, ...rest: string[]): string {
+  return ['/api/missions', ...[id, ...rest].map(encodeURIComponent)].join('/');
+}
+
+/** A Side Slot action; a refusal carries the server's reason. */
+function sideSlotAction(id: string, name: string, action: 'stop' | 'run'): Promise<void> {
+  return refusable(
+    () => request<void>(missionPath(id, 'side-slots', name, action), { method: 'POST' }),
+    `The Side Slot cannot ${action}`,
+  );
+}
+
 export const missionsApi = {
   list: () => request<MissionSummary[]>('/api/missions'),
-  get: (id: string) => request<MissionDetail>(`/api/missions/${encodeURIComponent(id)}`),
+  get: (id: string) => request<MissionDetail>(missionPath(id)),
+  /** The Projects and Assemblies a Mission can be started from: names and kinds only. */
+  startOptions: () => request<StartOptions>('/api/start-options'),
   async start(body: StartMissionRequest): Promise<MissionSummary> {
     try {
       return await request<MissionSummary>('/api/missions', { method: 'POST', body });
@@ -74,38 +103,39 @@ export const missionsApi = {
     }
   },
   /** Refused with a message when the Workspace is busy or gone, or the Mission holds nothing to go on from. */
-  async resume(id: string): Promise<MissionSummary> {
-    try {
-      return await request<MissionSummary>(`/api/missions/${encodeURIComponent(id)}/resume`, {
-        method: 'POST',
-      });
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 409) {
-        const body = error.body as { reason?: string; message?: string; missionId?: string };
-        if (body?.reason === 'workspace_busy') throw new WorkspaceBusyError(body.missionId ?? '');
-        throw new Error(body?.message ?? 'The Mission cannot be resumed', { cause: error });
-      }
-      throw error;
-    }
-  },
+  resume: (id: string) =>
+    refusable(
+      () => request<MissionSummary>(missionPath(id, 'resume'), { method: 'POST' }),
+      'The Mission cannot be resumed',
+    ),
   stop: (id: string) =>
-    request<void>(`/api/missions/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
+    refusable(
+      () => request<void>(missionPath(id, 'stop'), { method: 'POST' }),
+      'The Mission cannot be stopped',
+    ),
   /** Stops one running Side Slot; a refusal carries the server's message. */
   stopSideSlot: (id: string, name: string) => sideSlotAction(id, name, 'stop'),
   /** Runs a failed or interrupted Side Slot once more; refused while the Workspace is busy. */
   runSideSlot: (id: string, name: string) => sideSlotAction(id, name, 'run'),
   retry: (id: string, note: string) =>
-    request<void>(`/api/missions/${encodeURIComponent(id)}/retry`, {
-      method: 'POST',
-      body: { note },
-    }),
+    refusable(
+      () => request<void>(missionPath(id, 'retry'), { method: 'POST', body: { note } }),
+      'The Mission cannot be retried',
+    ),
   answer: (id: string, questionId: string, answers: Record<string, string>) =>
-    request<void>(`/api/missions/${encodeURIComponent(id)}/answer`, {
-      method: 'POST',
-      body: { questionId, answers },
-    }),
+    refusable(
+      () =>
+        request<void>(missionPath(id, 'answer'), {
+          method: 'POST',
+          body: { questionId, answers },
+        }),
+      'The question cannot be answered',
+    ),
   dismiss: (id: string) =>
-    request<void>(`/api/missions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    refusable(
+      () => request<void>(missionPath(id), { method: 'DELETE' }),
+      'The Mission cannot be dismissed',
+    ),
 };
 
 export { NotFoundError };

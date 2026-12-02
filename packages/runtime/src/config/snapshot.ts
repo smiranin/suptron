@@ -11,6 +11,7 @@ import type {
   SubPilotFile,
   UnitFile,
 } from './schemas.js';
+import type { UnitShip } from './ships.js';
 import { sideSlotName } from './slot-names.js';
 import { unitsOfSlot } from './usage.js';
 
@@ -62,6 +63,8 @@ export interface ResolvedSlot {
   exitCondition: Check[];
   subPilots: ResolvedSubPilot[];
   sideSlots: ResolvedSideSlot[];
+  /** The ship the Slot's Unit flies in the Mission Universe, when the Commander chose one. */
+  ship?: UnitShip;
 }
 
 export type CoreDirectives = Required<CoreDirectivesFile>;
@@ -186,6 +189,7 @@ export function resolveSlot(
     skipWhenDone: slot.skipWhenDone ?? DEFAULTS.slot.skipWhenDone,
     exitPoint: isLast ? true : (slot.exitPoint ?? DEFAULTS.slot.exitPoint),
     exitCondition: [...(slot.exitCondition ?? [])],
+    ...(unit.ship && { ship: { ...unit.ship } }),
   };
   if (slot.loop) {
     resolved.loop = {
@@ -234,6 +238,18 @@ export function readStoredSnapshot(stored: MissionSnapshot): MissionSnapshot {
       })),
     },
   };
+}
+
+/**
+ * The ships the Units of a Mission chose, by Unit name, as they were when it started. A Unit that
+ * chose none is left out: it flies the ship of its name.
+ */
+export function chosenShips(snapshot: MissionSnapshot | null): Record<string, UnitShip> {
+  const ships: Record<string, UnitShip> = {};
+  for (const slot of snapshot?.assembly.slots ?? []) {
+    if (slot.ship) ships[slot.unit] = slot.ship;
+  }
+  return ships;
 }
 
 /**

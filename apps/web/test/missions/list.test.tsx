@@ -1,7 +1,9 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
-import { useFakeHome } from '../fake-server';
+import { http, HttpResponse } from 'msw';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LOAD_RETRY_MS } from '../../src/features/missions/live';
+import { mswServer, useFakeHome } from '../fake-server';
 import {
   completedDetail,
   completedNoneDetail,
@@ -87,5 +89,23 @@ describe('Missions list', () => {
     expect(screen.queryByTestId('current-slot')).toBeNull();
     home.live.setStatus('closed');
     expect(await screen.findByText('Connection lost, reconnecting')).toBeInTheDocument();
+  });
+
+  describe('when the first load fails', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('shows the list after the retry', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout'] });
+      const home = useFakeHome();
+      home.seedMissions(runningDetail());
+      mswServer.use(http.get('/api/missions', () => HttpResponse.error(), { once: true }));
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      renderApp('/missions', home.live);
+      await waitFor(() => expect(consoleError).toHaveBeenCalled());
+      expect(screen.queryAllByTestId('mission-row')).toHaveLength(0);
+      vi.advanceTimersByTime(LOAD_RETRY_MS);
+      expect(await screen.findAllByTestId('mission-row')).toHaveLength(1);
+      consoleError.mockRestore();
+    });
   });
 });

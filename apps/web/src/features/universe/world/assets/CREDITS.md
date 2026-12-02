@@ -16,3 +16,7 @@ base colours as JPEG, 1024 pixels.
 | `models/Platform_Round1.glb`, `models/Door_Frame_Square.glb`, `models/Column_Round.glb`                                                  | Quaternius | Modular Sci-Fi MegaKit (Standard) | CC0 1.0 |
 | `pictures/T_Trim_01_BaseColor.jpg`, `pictures/T_Trim_02_BaseColor.jpg`                                                                   | Quaternius | Modular Sci-Fi MegaKit (Standard) | CC0 1.0 |
 | `models/Enemy_EyeDrone.glb`, `pictures/T_Enemies_BaseColor.jpg`                                                                          | Quaternius | Sci-Fi Essentials Kit (Standard)  | CC0 1.0 |
+
+The still pictures of the ships in `apps/web/src/features/hangar/ship-picker/previews/` (55 WebP
+pictures, one per ship and colour) are drawn from these models and pictures by
+`mise run ship-previews`; they fall under the same licence.

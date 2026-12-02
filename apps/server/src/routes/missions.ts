@@ -2,6 +2,7 @@ import {
   MissionStartError,
   MissionStateError,
   WorkspaceBusyError,
+  chosenShips,
   type MissionDetail,
   type StartIssueField,
 } from '@suptron/runtime';
@@ -53,6 +54,7 @@ export function missionDetail(ctx: ServerContext, id: string): MissionDetail | u
   return {
     summary: record.summary,
     assembly: record.assembly,
+    ships: chosenShips(record.snapshot),
     slots: record.slots,
     sideSlots: record.sideSlots,
     // A recovered Mission has no sections until it is resumed; then only the new ones.

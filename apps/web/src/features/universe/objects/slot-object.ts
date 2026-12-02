@@ -82,7 +82,7 @@ export function createSlotObject(
   const lightsMaterial = matteMaterial(resources, WORLD.palette.dockEdge, WORLD.palette.idle);
   const dockLights = trackedMesh(resources, MODELS.dockLights(), lightsMaterial);
   // At work the ship only grows lighter, in its own colours; its dock lights up in the state's.
-  const ship = paintedMesh(resources, assets.ship(piece.unit), { kind: 'paint' });
+  const ship = paintedMesh(resources, assets.ship(piece.name), { kind: 'paint' });
   // The ship's nose points the way the Mission goes round the ring.
   ship.rotation.y = Math.atan2(place.along.x, place.along.z);
   const markHeight = WORLD.sizes.dock.height + WORLD.sizes.markLift;

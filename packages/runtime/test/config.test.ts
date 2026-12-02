@@ -1,13 +1,15 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { parse } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   ConfigWriter,
   DEFAULTS,
+  absoluteUserPath,
   assemblyFileSchema,
   buildSnapshot,
+  chosenShips,
   defaultMemoryMode,
   findUnitUsage,
   loadConfig,
@@ -45,6 +47,25 @@ const NO_HOST: ReadonlySet<Capability> = new Set<Capability>(['files', 'git']);
 function assembly(overrides: Partial<AssemblyFile> = {}): AssemblyFile {
   return { ...primaryAssembly(), ...overrides };
 }
+
+describe('absoluteUserPath', () => {
+  const home = '/Users/commander';
+
+  it('reads a leading ~/ and a lone ~ as the home folder', () => {
+    expect(absoluteUserPath('~/Docs/plan.md', home)).toBe('/Users/commander/Docs/plan.md');
+    expect(absoluteUserPath('~', home)).toBe(home);
+  });
+
+  it('keeps an absolute path and resolves a relative one against the working folder', () => {
+    expect(absoluteUserPath('/srv/task.md', home)).toBe('/srv/task.md');
+    expect(absoluteUserPath('task.md', home)).toBe(resolve('task.md'));
+  });
+
+  it('leaves the home of another user and a ~ inside the path alone', () => {
+    expect(absoluteUserPath('~someone/plan.md', home)).toBe(resolve('~someone/plan.md'));
+    expect(absoluteUserPath('/srv/~/plan.md', home)).toBe('/srv/~/plan.md');
+  });
+});
 
 describe('validateAssembly', () => {
   it('accepts the primary scenario', () => {
@@ -182,6 +203,23 @@ describe('capabilities', () => {
 });
 
 describe('buildSnapshot', () => {
+  it('gives each Slot the ship its Unit chose, and chosenShips lists them by Unit', () => {
+    const units = primaryUnits().map((u) =>
+      u.name === 'reviewer' ? { ...u, ship: { model: 'Zenith', colour: 'Blue' } as const } : u,
+    );
+    const doc = assembly({
+      slots: [
+        { name: 'analyst', unit: 'analyst' },
+        { name: 'reviewer', unit: 'reviewer' },
+      ],
+    });
+    const snapshot = buildSnapshot(primaryProfile('/repo'), doc, units);
+    expect(snapshot.assembly.slots[0]!.ship).toBeUndefined();
+    expect(snapshot.assembly.slots[1]!.ship).toEqual({ model: 'Zenith', colour: 'Blue' });
+    expect(chosenShips(snapshot)).toEqual({ reviewer: { model: 'Zenith', colour: 'Blue' } });
+    expect(chosenShips(null)).toEqual({});
+  });
+
   it('merges Slot overrides over Unit values over defaults', () => {
     const doc = assembly({
       slots: [
@@ -265,6 +303,26 @@ describe('unit markdown', () => {
     const parsed = parseUnitMarkdown('---\nname: x\nmodel: m\n---\n## Rules\nr\n');
     expect(parsed.unit).toBeNull();
     expect(parsed.issues[0]?.code).toBe('invalid_sections');
+  });
+
+  it('keeps the ship a Unit chose through a write and a read', () => {
+    const unit = { ...primaryUnits()[0]!, ship: { model: 'Omen', colour: 'Green' } as const };
+    const text = serializeUnit(unit);
+    expect(text).toContain('ship:\n  model: Omen\n  colour: Green');
+    expect(parseUnitMarkdown(text).unit).toEqual(unit);
+  });
+
+  it('refuses a ship that is not in the pack', () => {
+    const parsed = parseUnitMarkdown(
+      '---\nname: x\nmodel: m\nship:\n  model: Falcon\n  colour: Teal\n---\n## Rules\nr\n\n## Instructions\ni\n',
+    );
+    expect(parsed.unit).toBeNull();
+    expect(parsed.issues.map((issue) => issue.message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Pick one of the ship models'),
+        expect.stringContaining('Pick one of the ship colours'),
+      ]),
+    );
   });
 });
 

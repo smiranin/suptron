@@ -1,4 +1,5 @@
 import type { AssemblyFile } from '../config/schemas.js';
+import type { UnitShip } from '../config/ships.js';
 import type { CheckResult } from './check.js';
 import type { Cost } from './cost.js';
 import type { PullRequestRef } from './host.js';
@@ -188,6 +189,11 @@ export interface MissionDetail {
   summary: MissionSummary;
   /** The Assembly document at start, for drawing the clock. */
   assembly: AssemblyFile;
+  /**
+   * The ships the Units chose, by Unit name, as they were at start. A Unit left out flies the
+   * ship of its name, as does every Unit of a Mission that kept nothing to resume from.
+   */
+  ships: Record<string, UnitShip>;
   /** Assembly order, then the `core` pseudo-Slot. */
   slots: SlotRecord[];
   /** The Side Slots started so far, in Assembly order. */

@@ -99,6 +99,8 @@ export class FakeHome {
   importResult: ImportSummary | { failure: string } = { added: [], replaced: [] };
   readonly home = '/home/me/.suptron';
   nextMissionId = 1;
+  /** When set, the next action on a Mission is refused with this `409` body, then it is cleared. */
+  refuseNextAction: { reason: string; message: string } | null = null;
 
   /** `my-app` (repository), `notes` (folder at /notes) and `research` (no folder). */
   static primary(): FakeHome {
@@ -292,6 +294,23 @@ export class FakeHome {
     };
   }
 
+  /** What `GET /api/start-options` answers: names and kinds, only Assemblies that can launch. */
+  startOptions(): {
+    projects: { name: string; workspace: string; assemblies: { name: string; title: string }[] }[];
+  } {
+    return {
+      projects: [...this.projects.values()].map(({ profile, assemblies }) => ({
+        name: profile.name,
+        workspace: profile.workspace.kind,
+        assemblies: [...assemblies.entries()].flatMap(([name, a]) =>
+          a.doc && this.assemblyStatus(profile.name, name, a).status === 'valid'
+            ? [{ name, title: a.doc.title ?? name }]
+            : [],
+        ),
+      })),
+    };
+  }
+
   /** Starts a Mission from the fixtures: a running summary on the first Slot. */
   startMission(body: {
     project: string;
@@ -340,6 +359,7 @@ export class FakeHome {
     const detail: MissionDetail = {
       summary,
       assembly: doc,
+      ships: {},
       slots,
       sideSlots: [],
       transcript: [],
@@ -525,6 +545,12 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
       headers,
     });
     return body;
+  };
+  /** The `409` the test asked for with `refuseNextAction`, once; null when none was asked. */
+  const refusal = () => {
+    const refused = home.refuseNextAction;
+    home.refuseNextAction = null;
+    return refused ? json(refused, 409) : null;
   };
 
   return [
@@ -853,6 +879,7 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
       return json(result);
     }),
 
+    http.get('/api/start-options', () => json(home.startOptions())),
     http.get('/api/missions', () => json([...home.missions.values()].map((m) => m.summary))),
     http.post('/api/missions', async ({ request }) => {
       const body = (await record(request)) as Parameters<FakeHome['startMission']>[0];
@@ -886,6 +913,8 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
     }),
     http.post('/api/missions/:id/stop', async ({ params, request }) => {
       await record(request);
+      const refused = refusal();
+      if (refused) return refused;
       const id = String(params.id);
       const m = home.missions.get(id);
       if (!m) return json({ reason: 'not_found' }, 404);
@@ -902,6 +931,8 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
     }),
     http.post('/api/missions/:id/side-slots/:name/:action', async ({ params, request }) => {
       await record(request);
+      const refused = refusal();
+      if (refused) return refused;
       const id = String(params.id);
       const name = String(params.name);
       const m = home.missions.get(id);
@@ -921,6 +952,8 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
     }),
     http.post('/api/missions/:id/resume', async ({ params, request }) => {
       await record(request);
+      const refused = refusal();
+      if (refused) return refused;
       const id = String(params.id);
       const m = home.missions.get(id);
       if (!m) return json({ reason: 'not_found' }, 404);
@@ -944,6 +977,8 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
     }),
     http.post('/api/missions/:id/retry', async ({ params, request }) => {
       const body = ((await record(request)) ?? {}) as { note?: string };
+      const refused = refusal();
+      if (refused) return refused;
       const id = String(params.id);
       const m = home.missions.get(id);
       if (!m) return json({ reason: 'not_found' }, 404);
@@ -967,6 +1002,8 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
         questionId: string;
         answers: Record<string, string>;
       };
+      const refused = refusal();
+      if (refused) return refused;
       const id = String(params.id);
       const m = home.missions.get(id);
       if (!m) return json({ reason: 'not_found' }, 404);
@@ -986,6 +1023,8 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
     }),
     http.delete('/api/missions/:id', async ({ params, request }) => {
       await record(request);
+      const refused = refusal();
+      if (refused) return refused;
       const id = String(params.id);
       const m = home.missions.get(id);
       if (!m) return json({ reason: 'not_found' }, 404);

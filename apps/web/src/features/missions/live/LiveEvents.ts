@@ -26,26 +26,6 @@ export function eventsUrl(options: SubscribeOptions): string {
   return query ? `/api/events?${query}` : '/api/events';
 }
 
-/** The production port: one EventSource per subscription; the browser reconnects on its own. */
-export class EventSourceLiveEvents implements LiveEvents {
-  subscribe(options: SubscribeOptions, handlers: LiveHandlers): () => void {
-    const source = new EventSource(eventsUrl(options));
-    handlers.onStatus('connecting');
-    source.onopen = () => handlers.onStatus('open');
-    source.onerror = () =>
-      handlers.onStatus(source.readyState === EventSource.CLOSED ? 'closed' : 'connecting');
-    source.onmessage = (message: MessageEvent<string>) => {
-      try {
-        handlers.onEvent(JSON.parse(message.data) as MissionEvent);
-      } catch (error) {
-        console.error('[suptron] bad event payload', error);
-      }
-    };
-    source.addEventListener('resync', () => handlers.onResync());
-    return () => source.close();
-  }
-}
-
 interface FakeSubscription {
   options: SubscribeOptions;
   handlers: LiveHandlers;

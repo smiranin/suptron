@@ -1,5 +1,5 @@
 import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -1036,6 +1036,16 @@ describe('Runner scenarios on a folder and on no folder', () => {
     );
     await expect(h.start('feature', { checkoutPath: h.folder })).rejects.toMatchObject({
       issues: [{ field: 'checkoutPath' }],
+    });
+  });
+
+  it('reads ~ in a Task location as the home folder', async () => {
+    h = await harness([unit('a', [PASS])], [linear([{ name: 'a', unit: 'a' }])], 'none');
+    const missing = `suptron-no-such-task-${Date.now()}`;
+    await expect(
+      h.start('feature', { task: { kind: 'path', path: `~/${missing}` } }),
+    ).rejects.toMatchObject({
+      issues: [{ field: 'taskPath', message: expect.stringContaining(join(homedir(), missing)) }],
     });
   });
 

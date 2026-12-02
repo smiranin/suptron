@@ -47,6 +47,8 @@ export interface ReadyMissionState {
   status: 'ready';
   summary: MissionSummary;
   assembly: AssemblyFile;
+  /** The ships the Units chose, by Unit name, as they were at start. */
+  ships: MissionDetail['ships'];
   slots: Record<string, SlotRecord>;
   /** The Side Slots started so far, in Assembly order. */
   sideSlots: SideSlotRecord[];

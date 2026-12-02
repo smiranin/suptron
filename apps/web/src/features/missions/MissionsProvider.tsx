@@ -1,16 +1,8 @@
 import type { MissionSummary } from '@suptron/runtime/browser';
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { missionsApi } from '../../api/missions';
 import { createStore, useStore, type Store } from '../../lib/store';
-import { useLiveEvents } from './live';
+import { reloadOnReopen, useLiveEvents } from './live';
 import type { LiveStatus } from './live/LiveEvents';
 import {
   applyMissionsListEvent,
@@ -42,38 +34,30 @@ export function MissionsProvider({ children }: { children: ReactNode }) {
   return <MissionsContext.Provider value={value}>{children}</MissionsContext.Provider>;
 }
 
-/** Fetches the list once, subscribes globally, and refetches after a reconnect or a resync. */
+/** Loads the list, subscribes globally, and loads it again by the rule of `reloadOnReopen`. */
 function useLiveMissions(store: Store<MissionsListState>): void {
   const live = useLiveEvents();
-  const wasClosed = useRef(false);
   useEffect(() => {
     let cancelled = false;
-    const refetch = () => {
-      missionsApi
-        .list()
-        .then((list) => {
-          if (!cancelled) store.setState((s) => replaceMissions(s, list));
-        })
-        .catch((error: unknown) => console.error('[suptron] missions list failed', error));
-    };
-    refetch();
+    const reload = reloadOnReopen(async () => {
+      const list = await missionsApi.list();
+      if (!cancelled) store.setState((s) => replaceMissions(s, list));
+    });
+    reload.load();
     const unsubscribe = live.subscribe(
       {},
       {
         onEvent: (event) => store.setState((s) => applyMissionsListEvent(s, event)),
-        onResync: refetch,
+        onResync: () => reload.onResync(),
         onStatus: (status: LiveStatus) => {
           store.setState((s) => ({ ...s, connection: status }));
-          if (status === 'closed') wasClosed.current = true;
-          else if (status === 'open' && wasClosed.current) {
-            wasClosed.current = false;
-            refetch();
-          }
+          reload.onStatus(status);
         },
       },
     );
     return () => {
       cancelled = true;
+      reload.dispose();
       unsubscribe();
     };
   }, [live, store]);

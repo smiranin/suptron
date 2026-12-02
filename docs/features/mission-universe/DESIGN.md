@@ -97,7 +97,7 @@ three.js r187 (2026-10-30) is the version current at the time of writing; it is 
 - What is under the pointer, the zoom and the position of the camera live inside the Universe module, as its own small state, under the same rule (a value changes, the view reacts): they mean nothing outside the picture.
 - A click reports the element's reference in the words of the Mission, in the shape the page's selection already has, so nothing translates scene ids into selections.
 - Objects of the scene are built once when the Universe opens: an Assembly does not change during a Mission.
-- Which ship a Unit gets is decided by the view from the Unit's name; the model carries only the name.
+- Which ship a Slot gets is decided by the view. The model carries the Unit's name and, when the Commander chose one in the Unit editor, the Unit's ship as it was at the start of the Mission. The view takes the Unit's ship, or one picked from its name, and gives the Unit's other Slots, and any Slot whose ship another one already flies, the next free colour of the same model.
 - The module lives in `apps/web/src/features/universe/`, beside `features/clock`. An ESLint rule forbids importing `three` anywhere else: it keeps the boundary of ADR-0015 and keeps three.js out of the main bundle.
 - The module and its models load only when the Universe is shown (`React.lazy`); with the clock chosen the page loads nothing extra. While it loads, the area is dark with a loading note, not the clock, so the picture does not jump.
 - The browser's ability to draw 3D is checked before the scene is created. Any failure (no 3D, the module or a model not loaded, the drawing context lost while running) ends the same way: the clock and one line with the reason.

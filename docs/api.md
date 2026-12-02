@@ -1,9 +1,15 @@
-# Suptron HTTP and SSE API
+The server opens two doors, both on `127.0.0.1` only:
 
-The local server listens on `http://127.0.0.1:4777` (`SUPTRON_PORT` overrides the port). Every route is
-under `/api`; bodies and responses are JSON. The web application is served from `/` when `apps/web/dist`
-exists. Configuration lives in `SUPTRON_HOME` (default `~/.suptron`) and is read on every request, so
-hand edits show up immediately.
+- **The full door**, `http://127.0.0.1:4777` (`SUPTRON_PORT` overrides the port): every route below, and
+  the full view from `/` when `apps/web/dist` exists.
+- **The door of the Remote**, `http://127.0.0.1:4778` (`SUPTRON_REMOTE_PORT` overrides the port): only the
+  Missions routes, the event stream, `GET /api/projects/:project/checkouts`, `GET /api/start-options` and
+  the page of the Remote, which answers every page address there (`/index.html` included). Every other
+  `/api` address answers `404 { reason: 'not_found' }` on this door: the routes are not registered there.
+  This is the port the Commander publishes inside their private network; see the README.
+
+Every route is under `/api`; bodies and responses are JSON. Configuration lives in `SUPTRON_HOME` (default
+`~/.suptron`) and is read on every request, so hand edits show up immediately.
 
 Types named below (`UnitFile`, `ProfileFile`, `AssemblyFile`, `Issue`, `MissionSummary`, `MissionDetail`,
 `MissionEvent`, `TranscriptSection`, ...) are exported from `@suptron/runtime/browser`.
@@ -31,6 +37,20 @@ Types named below (`UnitFile`, `ProfileFile`, `AssemblyFile`, `Issue`, `MissionS
   `Issue` with code `check_unavailable` or `context_source_unavailable` (Amended 2026-10-26 by
   features/workspaces/SPEC.md).
 
+## Own pages
+
+The server answers only its own pages, by the mark every browser puts on a request (`Sec-Fetch-Site`);
+there is no login and no token. Both doors send `Content-Security-Policy: frame-ancestors 'none'`.
+
+- **Full door.** A request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` (any port; a missing
+  `Host` counts as foreign) is refused, on the pages and on the API: `403 { reason: 'foreign_host',
+  message }`. An `/api` request marked `cross-site` or `same-site` (a page of another site, or of another
+  program on `localhost`) is refused: `403 { reason: 'foreign_page', message }`. A request without the
+  mark passes, so the `curl` examples of this document work here.
+- **Door of the Remote.** An `/api` request passes only when it is marked `same-origin`; a missing mark is
+  refused like a foreign one: `403 { reason: 'foreign_page', message }`. Pages and files are served
+  without the mark. `curl` reaches this door's API only with `-H 'Sec-Fetch-Site: same-origin'`.
+
 ## Health and models
 
 ```
@@ -49,6 +69,11 @@ POST   /api/units/:name/duplicate    { newName } → 201 { unit, etag }
 ```
 
 `activeMissions` counts active Missions whose snapshot places the Unit in a Slot.
+
+`UnitFile.ship?: { model, colour }` is the ship the Unit flies in the Mission Universe: `model` one of
+`SHIP_MODELS` (`Bob`, `Challenger`, `Dispatcher`, `Executioner`, `Imperial`, `Insurgent`, `Omen`,
+`Pancake`, `Spitfire`, `Striker`, `Zenith`), `colour` one of `SHIP_COLOURS` (`Blue`, `Green`,
+`Orange`, `Purple`, `Red`). Without it the ship follows the Unit's name.
 
 ## Projects, Profiles and Assemblies
 
@@ -104,6 +129,9 @@ macOS; the path must be inside `SUPTRON_HOME`.
 ## Missions
 
 ```
+GET    /api/start-options             { projects: { name, workspace: 'none' | 'folder' | 'repository', assemblies: { name, title }[] }[] }
+                                      what the Start screen of a Remote may know: names and kinds only, no Profile, no path; a Project whose Profile
+                                      is invalid is left out; only Assemblies with status 'valid' are listed (title: the Assembly's title, else its name)
 GET    /api/missions                  MissionSummary[]   (every Mission since start; Completed ones stay until Dismiss or a restart, Stopped and interrupted ones until Dismiss)
 POST   /api/missions                  { project, assembly, task, title?, workItemId?, checkoutPath?, mayAskCommander?: Record<slot, boolean> } → 201 MissionSummary
                                       task: { kind: 'path', path } | { kind: 'text', text }; text is stored as missions/<id>/task.md and that folder becomes the Task location
@@ -112,18 +140,18 @@ POST   /api/missions                  { project, assembly, task, title?, workIte
                                       ('outerFolders': an Outer Folder of the Profile does not exist; the system does not create it)
                                       409 { reason: 'workspace_busy', missionId }   (the Checkout or the folder is in use; a Project without a folder is never busy)
 GET    /api/missions/:id              MissionDetail | 404
-POST   /api/missions/:id/stop         204
+POST   /api/missions/:id/stop         204 | 404 | 409 { reason, message }
 POST   /api/missions/:id/resume       200 MissionSummary | 404 | 409 { reason: 'not_stopped' | 'cannot_resume', message } | 409 { reason: 'workspace_busy', missionId }
                                       a Stopped Mission goes on at the Slot it stood at, on the configuration it started with; `cannot_resume`: the Workspace,
                                       the Task location, an Outer Folder or the Mission folder is gone, or the Mission holds nothing to resume from (`message` says which)
-POST   /api/missions/:id/retry        { note? } → 204 | 409 { reason: 'not_needs_attention' }
-POST   /api/missions/:id/answer       { questionId, answers: Record<question, string> } → 204 | 409 { reason: 'no_such_question' }
+POST   /api/missions/:id/retry        { note? } → 204 | 409 { reason: 'not_needs_attention', message }
+POST   /api/missions/:id/answer       { questionId, answers: Record<question, string> } → 204 | 409 { reason: 'no_such_question', message }
 POST   /api/missions/:id/side-slots/:name/stop   204 | 404 (Mission or Side Slot) | 409 { reason: 'side_slot_not_running', message }
                                       the Side Slot counts as failed with the note "Stopped by the Commander"; the next one of its chain starts
 POST   /api/missions/:id/side-slots/:name/run    204 | 404 (Mission or Side Slot) | 409 { reason: 'side_slot_not_runnable', message } | 409 { reason: 'workspace_busy', missionId }
                                       a failed or interrupted Side Slot of a Mission that is not Stopped runs once more at the end of its Slot's chain;
                                       a Completed Mission is Running again for the time of the run (and holds its Workspace), then Completed again
-DELETE /api/missions/:id              204 | 404 | 409 { reason: 'not_finished' }
+DELETE /api/missions/:id              204 | 404 | 409 { reason: 'not_finished', message }
 ```
 
 `MissionDetail`:
@@ -135,6 +163,7 @@ interface MissionDetail {
                                     // state: 'running' | 'waiting_for_owner' | 'waiting_for_usage' | 'needs_attention' | 'stopped' | 'completed'; usageResetsAt (ISO) only in 'waiting_for_usage'
                                     // workspace.path: the Checkout or the folder, null for kind none; workspace.branch: the Checkout's branch, null otherwise
   assembly: AssemblyFile;           // the document at start, for the clock
+  ships: Record<unit, { model, colour }>;  // the ships the Units chose, as they were at start; a Unit left out flies the ship of its name
   slots: SlotRecord[];              // Assembly order, then 'core': { name, attempts, loops, skipped?, lastOutput?, cost, checkResults, resolutions?, subPilots? }
                                     // loops: the rounds of the Slot's own Loop since a later Slot's Loop last sent the work back before it; skipped: how often the Slot was passed by
                                     // subPilots: per Sub-pilot of the Slot, its calls and its error-free returns in the last Attempt: { unit, calls, returns }[]
@@ -165,7 +194,9 @@ GET /api/events
 ```
 
 Every `MissionEvent` carries `missionId` and `seq` (monotonic per Mission from 1). Each SSE message has
-`id: <seq>` and `data: <MissionEvent JSON>`; a heartbeat comment is sent every 15 seconds.
+`id: <seq>` and `data: <MissionEvent JSON>`. Every 15 seconds the stream sends its heartbeat as the event
+`event: ping` with `data: {}`, which a page can see: a client may treat a stream without any message for
+longer than that as dead and open a new one.
 
 With `?mission=`, buffered events with `seq > after` are replayed first (`Last-Event-ID` works the same
 way), then live events follow. When `after` is older than the buffer, the first message is

@@ -87,6 +87,7 @@ export function initMissionPage(
     status: 'ready',
     summary: detail.summary,
     assembly: detail.assembly,
+    ships: detail.ships,
     slots: Object.fromEntries(detail.slots.map((s) => [s.name, s])),
     sideSlots: detail.sideSlots,
     slotOrder: [...detail.assembly.slots.map((s) => s.name), CORE],

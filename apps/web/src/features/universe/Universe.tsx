@@ -39,7 +39,7 @@ export function Universe({ picture, selection, onSelect, onFailure }: UniversePr
     let scene: UniverseScene | null = null;
     let loaded: LoadedAssets | null = null;
     let disposed = false;
-    loadAssets(latest.current.picture.slots.map((slot) => slot.unit)).then(
+    loadAssets(latest.current.picture.slots).then(
       (assets) => {
         if (disposed) {
           assets.dispose();

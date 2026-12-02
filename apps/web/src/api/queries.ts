@@ -1,6 +1,7 @@
 import type { AssemblyFile, ProfileFile, UnitFile } from '@suptron/runtime/browser';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { request } from './client';
+import { missionsApi } from './missions';
 import { transferApi } from './transfer';
 import type {
   AssemblyDetail,
@@ -28,6 +29,7 @@ export const keys = {
   fsStat: (path: string, base?: string) => ['fs', path, base ?? ''] as const,
   remoteDefaults: (path: string) => ['git', path] as const,
   exportContents: ['export', 'contents'] as const,
+  startOptions: ['start-options'] as const,
 };
 
 export const api = {
@@ -196,4 +198,9 @@ export function useConfigMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<T
     mutationFn: fn,
     onSuccess: () => invalidate(),
   });
+}
+
+/** The Projects and Assemblies a Mission can be started from, as the Start screen reads them. */
+export function useStartOptions() {
+  return useQuery({ queryKey: keys.startOptions, queryFn: missionsApi.startOptions });
 }

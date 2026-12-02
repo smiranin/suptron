@@ -27,7 +27,7 @@ A reusable, Project-independent building block of an Assembly: an agent definiti
 _Avoid_: Sub-agent, component, module, plugin, agent role, Brick (former name)
 
 **Hangar**:
-The one library of Units of a system, shared by all its Projects and kept on the Commander's machine. A Unit is defined once in the Hangar and can be placed into any Assembly of any Project; it reaches another machine or another person only through an Export.
+The one library of Units of a system, shared by all its Projects and kept on the Base. A Unit is defined once in the Hangar and can be placed into any Assembly of any Project; it reaches another machine or another person only through an Export.
 _Avoid_: Library, catalogue, registry, Unit library
 
 **Rules**:
@@ -125,6 +125,14 @@ _Avoid_: Backup, Bundle, Crate, Sync
 **Import**:
 The Commander's action that brings the contents of an Export into the system. Every Unit, Profile and Assembly in it is compared with what already exists, and nothing changes until the Commander has chosen for each one and applied.
 _Avoid_: Restore, Sync, merge
+
+**Base**:
+The machine a system runs on: where its Hangar, Projects and Mission folders are kept and where its Missions run. A system has exactly one Base.
+_Avoid_: Host (in a Project Profile the host is where the repository is hosted), Server, Home (`SUPTRON_HOME` is the configuration home, a folder on the Base)
+
+**Remote**:
+The view of the Missions of one Base that the Commander opens from another device: there they follow Missions, answer them, act on them and start new ones, and nothing else. A Remote keeps nothing of its own; everything it shows lives on the Base.
+_Avoid_: Client, Mobile app, Dashboard, Remote control
 
 **Human Checkpoint**:
 The moment a Pilot asks the Commander a question and the Mission waits for the answer. Only Slots flagged "may ask the Commander" can do this; by default only the analyst Unit is flagged. The set of flagged Slots is the Mission's level of autonomy.

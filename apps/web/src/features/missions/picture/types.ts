@@ -1,4 +1,4 @@
-import type { Cost, MissionState, SideSlotStatus } from '@suptron/runtime/browser';
+import type { Cost, MissionState, SideSlotStatus, UnitShip } from '@suptron/runtime/browser';
 import type { PanelSelection, SlotVisualState } from '../model/types';
 
 /** A reference to an element in the words of the Mission. The first four are what the page can select. */
@@ -35,6 +35,8 @@ export interface SlotPiece {
   ref: { kind: 'slot'; name: string };
   name: string;
   unit: string;
+  /** The ship the Unit chose; without it the ship follows the Unit's name. */
+  chosenShip?: UnitShip;
   index: number;
   state: SlotVisualState;
   current: boolean;
@@ -42,6 +44,11 @@ export interface SlotPiece {
   attempts: number;
   /** How often the Slot was passed by in a later Slot's Loop; 0 when never. */
   skipped: number;
+  /**
+   * The Slots whose Loop brought the work back to this one, in Assembly order: every looping
+   * Slot that targets it and has at least one round in its current count. Empty when none.
+   */
+  returnedFrom: readonly string[];
   cost: Cost;
   /** In the Slot's order of the Assembly. */
   subPilots: readonly SubPilotPiece[];

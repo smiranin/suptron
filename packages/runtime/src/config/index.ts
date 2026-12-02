@@ -5,6 +5,7 @@ export * from './outer-folders.js';
 export * from './paths.js';
 export * from './schemas.js';
 export * from './serialize.js';
+export * from './ships.js';
 export * from './slot-names.js';
 export * from './snapshot.js';
 export * from './unit-markdown.js';

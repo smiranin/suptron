@@ -68,6 +68,7 @@ function slotPiece(
     ref: { kind: 'slot', name: slot.name },
     name: slot.name,
     unit: slot.unit,
+    ...(state.ships[slot.unit] && { chosenShip: state.ships[slot.unit] }),
     index,
     state: slotVisualState(state, slot.name),
     current:
@@ -76,6 +77,7 @@ function slotPiece(
     ...(marker && { marker }),
     attempts: record?.attempts ?? 0,
     skipped: record?.skipped ?? 0,
+    returnedFrom: returnedFrom(state, slot.name),
     cost: record?.cost ?? ZERO_COST,
     subPilots: (slot.subPilots ?? []).map((sub) => subPilotPiece(state, slot.name, sub.unit)),
     sideSlots: (slot.sideSlots ?? []).map((side) =>
@@ -121,6 +123,16 @@ function sideSlotPiece(state: ReadyMissionState, name: string, unit: string): Si
     unit,
     status: record?.status ?? 'idle',
   };
+}
+
+/**
+ * The Slots whose Loop went back to `target` at least once in their current count, in Assembly
+ * order. A later Loop that sets an inner count back to zero takes the inner Slot off the list.
+ */
+function returnedFrom(state: ReadyMissionState, target: string): string[] {
+  return state.assembly.slots
+    .filter((s) => s.loop?.target === target && (state.slots[s.name]?.loops ?? 0) > 0)
+    .map((s) => s.name);
 }
 
 /** The Loop of a looping Slot: rounds spent against the limit, and when it last fired. */

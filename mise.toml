@@ -30,6 +30,10 @@ run = "pnpm --filter @suptron/server dev"
 description = "Start the web UI dev server"
 run = "pnpm --filter @suptron/web dev"
 
+[tasks."dev:remote"]
+description = "Start the dev server of the Remote on port 5174, beside a running server"
+run = "pnpm --filter @suptron/web dev:remote"
+
 [tasks.demo]
 description = "Start a demo server with a fake Engine and the web UI: a voyage Mission to watch, no model called"
 depends = ["demo:server", "dev:web"]
@@ -37,6 +41,10 @@ depends = ["demo:server", "dev:web"]
 [tasks."demo:server"]
 description = "Start the demo server alone, in a fresh home of its own"
 run = "pnpm --filter @suptron/server demo"
+
+[tasks.ship-previews]
+description = "Draw the pictures of the ships the Unit editor offers; run when the ships change"
+run = "pnpm --filter @suptron/web ship-previews"
 
 [tasks.build]
 description = "Build every package and application"

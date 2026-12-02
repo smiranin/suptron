@@ -1,8 +1,14 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { isEphemeralEvent, isGlobalStreamEvent, type MissionEvent } from '@suptron/runtime';
+import {
+  EVENT_STREAM_HEARTBEAT_MS,
+  isEphemeralEvent,
+  isGlobalStreamEvent,
+  type MissionEvent,
+} from '@suptron/runtime';
 
-export const HEARTBEAT_MS = 15_000;
 export const BUFFER_PER_MISSION = 5000;
+/** The heartbeat of the stream, sent every `heartbeatMs`. */
+const PING = 'event: ping\ndata: {}\n\n';
 
 interface Client {
   missionId: string | null;
@@ -17,7 +23,7 @@ export class EventHub {
   private readonly buffers = new Map<string, MissionEvent[]>();
   private readonly clients = new Set<Client>();
 
-  constructor(private readonly heartbeatMs = HEARTBEAT_MS) {}
+  constructor(private readonly heartbeatMs = EVENT_STREAM_HEARTBEAT_MS) {}
 
   publish(event: MissionEvent): void {
     if (event.type === 'mission.dismissed') {
@@ -73,7 +79,8 @@ export class EventHub {
       else for (const event of events) reply.raw.write(format(event));
     }
     this.clients.add(client);
-    const heartbeat = setInterval(() => reply.raw.write(': ping\n\n'), this.heartbeatMs);
+    // An event, not a comment: a page sees it and knows the stream is alive.
+    const heartbeat = setInterval(() => reply.raw.write(PING), this.heartbeatMs);
     await new Promise<void>((resolve) => {
       request.raw.on('close', () => {
         clearInterval(heartbeat);

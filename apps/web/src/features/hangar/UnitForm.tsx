@@ -8,6 +8,7 @@ import { Field } from '../../components/field';
 import { MarkdownField } from '../../components/markdown-field';
 import { ModelSelect } from '../../components/model-select';
 import { TitleIdFields, withRequiredTitle } from '../../components/title-id-fields';
+import { ShipPicker } from './ship-picker/ShipPicker';
 
 export type UnitFormHandle = UseFormReturn<UnitFileInput, unknown, UnitFile>;
 
@@ -23,9 +24,13 @@ export function emptyUnit(): UnitFile {
   };
 }
 
-/** A Unit as the form edits it: a file written before titles existed shows its name as title. */
+/**
+ * A Unit as the form edits it: a file written before titles existed shows its name as title. The
+ * ship is always a key, even when none was chosen, so a form reset to a saved Unit without one
+ * compares equal to what the ship field holds and is not dirty.
+ */
 export function unitForForm(unit: UnitFile): UnitFile {
-  return { ...unit, title: unit.title ?? unit.name };
+  return { ...unit, title: unit.title ?? unit.name, ship: unit.ship };
 }
 
 export function useUnitForm(defaultValues: UnitFile): UnitFormHandle {
@@ -85,6 +90,25 @@ export function UnitForm({
             render={({ field }) => (
               <Field id={`${id}-model`} label="Model" required error={errors.model?.message}>
                 <ModelSelect id={`${id}-model`} value={field.value} onChange={field.onChange} />
+              </Field>
+            )}
+          />
+          <Controller
+            control={form.control}
+            name="ship"
+            render={({ field }) => (
+              <Field
+                id={`${id}-ship`}
+                label="Ship"
+                hint="What the Unit flies in the Mission Universe. Its other Slots in a Mission get other colours of the same ship."
+                error={errors.ship?.message}
+              >
+                <ShipPicker
+                  id={`${id}-ship`}
+                  unitName={name}
+                  value={field.value}
+                  onChange={(ship) => field.onChange(ship)}
+                />
               </Field>
             )}
           />

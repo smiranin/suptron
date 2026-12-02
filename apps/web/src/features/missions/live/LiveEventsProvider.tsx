@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { EventSourceLiveEvents, type LiveEvents } from './LiveEvents';
+import { EventSourceLiveEvents } from './EventSourceLiveEvents';
+import type { LiveEvents } from './LiveEvents';
 
 const LiveEventsContext = createContext<LiveEvents | null>(null);
 

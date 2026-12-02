@@ -207,6 +207,22 @@ export const WORLD = {
 
   /** The CSS colour of the area while the Universe loads or has no WebGL yet. */
   spaceCss: '#05070b',
+
+  /** The still pictures of the ships that the Unit editor offers to choose from. */
+  shipPreview: {
+    /** The side of a picture, in pixels. */
+    sizePx: 256,
+    /** Where the camera looks from, as a direction from the ship: ahead, aside and above. */
+    from: [0.9, 0.65, 1.1],
+    /** The field of view of the camera, in degrees. */
+    fov: 30,
+    /** How much stronger every light of the Universe is here: a picture on a light page, not in space. */
+    lightBoost: 2.2,
+    /** How much room is left around the ship, as a share of its size. */
+    margin: 1.12,
+    /** The quality of the WebP picture, from 0 to 1. */
+    quality: 0.9,
+  },
 } as const;
 
 /** How much a label shows: only what matters from far away, or the details close up. */

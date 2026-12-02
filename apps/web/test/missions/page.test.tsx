@@ -165,6 +165,33 @@ describe('Mission page', () => {
     expect(within(section).getByText('SQLite')).toBeInTheDocument();
   });
 
+  it('shows the reason of a refused Stop and of a refused answer', async () => {
+    const home = useFakeHome();
+    home.seedMissions(runningDetail(), waitingDetail());
+    const user = userEvent.setup();
+    const { router } = renderApp('/missions/m-running', home.live);
+    await screen.findByText('Addressing the review feedback.');
+    home.refuseNextAction = { reason: 'not_running', message: 'The Mission already ended' };
+    await user.click(screen.getByRole('button', { name: /Stop/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Stop Mission' }));
+    expect(
+      await screen.findByText('Could not stop: The Mission already ended'),
+    ).toBeInTheDocument();
+
+    await router.navigate({ to: '/missions/$id', params: { id: 'm-waiting' } });
+    const tab = await screen.findByTestId('question-tab');
+    home.refuseNextAction = {
+      reason: 'no_such_question',
+      message: 'The question was already answered',
+    };
+    await user.click(within(tab).getByRole('radio', { name: /SQLite/ }));
+    await user.click(within(tab).getByRole('button', { name: 'Answer' }));
+    expect(
+      await screen.findByText('Could not answer: The question was already answered'),
+    ).toBeInTheDocument();
+  });
+
   it('shows the Completed layout and Stops from the header', async () => {
     const home = useFakeHome();
     home.seedMissions(completedDetail(), runningDetail());
@@ -289,6 +316,19 @@ describe('Mission page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/missions'));
     expect(await screen.findByRole('heading', { name: 'Missions' })).toBeInTheDocument();
     expect(screen.queryByText('Stopped · interrupted')).toBeNull();
+  });
+
+  it('loads the Mission again on a second open of its stream, also without a close between', async () => {
+    const home = useFakeHome();
+    home.seedMissions(runningDetail());
+    renderApp('/missions/m-running', home.live);
+    await screen.findByText('Addressing the review feedback.');
+    const fetches = () => home.requestsTo('GET', '/api/missions/m-running').length;
+    await waitFor(() => expect(home.live.missionSubscriptions('m-running')).toHaveLength(1));
+    const before = fetches();
+    home.live.setStatus('connecting', 'm-running');
+    home.live.setStatus('open', 'm-running');
+    await waitFor(() => expect(fetches()).toBe(before + 1));
   });
 
   it('resumes an interrupted Mission from its page and shows a wait for usage', async () => {
