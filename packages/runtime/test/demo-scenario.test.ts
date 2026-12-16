@@ -18,6 +18,7 @@ describe('the demo voyage', () => {
   let registry: MissionRegistry | undefined;
 
   afterEach(async () => {
+    registry?.dispose();
     await registry?.flush();
     if (home) await rm(home, { recursive: true, force: true });
     home = undefined;
@@ -90,6 +91,16 @@ describe('the demo voyage', () => {
       mission.some((e) => e.type === 'side_slot.ended' && e.slot === 'docs' && e.status === 'done'),
     ).toBe(true);
     expect(mission.some((e) => e.type === 'agent.activity' && e.slot === 'core')).toBe(true);
-    expect(mission.at(-1)).toMatchObject({ type: 'mission.completed', exitSlot: 'closer' });
+    expect(mission.find((e) => e.type === 'mission.completed')).toMatchObject({
+      exitSlot: 'closer',
+    });
+    // The account of the demo grows with the voyage: its Usage ends near +6 and +1 percent.
+    await waitFor((e) => e.type === 'usage.updated' && e.usage.current.percent > 5.5);
+    const usage = registry.get(id)!.summary.usage!;
+    expect(usage.current.percent).toBeGreaterThan(5.5);
+    expect(usage.current.percent).toBeLessThan(6.5);
+    expect(usage.weekly.percent).toBeGreaterThan(0.7);
+    expect(usage.weekly.percent).toBeLessThan(1.3);
+    expect(usage).toMatchObject({ precision: 'fine', otherMissions: [] });
   });
 });

@@ -9,6 +9,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { ConfigService } from './config-service.js';
 import type { ServerContext } from './context.js';
 import { registerOwnPages } from './own-pages.js';
+import { registerAccountUsageRoutes } from './routes/account-usage.js';
 import { registerCheckoutRoutes } from './routes/checkouts.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerMissionRoutes } from './routes/missions.js';
@@ -71,6 +72,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
   registerCheckoutRoutes(app, context);
   registerStartOptionsRoutes(app, context);
   registerMissionRoutes(app, context);
+  registerAccountUsageRoutes(app, context);
   registerToolRoutes(app, context);
   registerPromptRoutes(app, context);
   registerTransferRoutes(app, context);
@@ -84,6 +86,7 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
   registerCheckoutRoutes(remote, context);
   registerStartOptionsRoutes(remote, context);
   registerMissionRoutes(remote, context);
+  registerAccountUsageRoutes(remote, context);
   const remotePage =
     options.webDist !== undefined &&
     (await registerStatic(remote, options.webDist, {
@@ -95,7 +98,10 @@ export async function buildApp(options: BuildAppOptions): Promise<BuiltApp> {
   return { app, remote, context };
 }
 
-/** The services both doors share; the registry's events feed the transcripts and the hub once. */
+/**
+ * The services both doors share; the registry's events feed the transcripts and the hub once,
+ * and every reading of the account goes to the hub.
+ */
 function buildContext(options: BuildAppOptions): ServerContext {
   const transcripts = new TranscriptStore();
   const events = new EventHub(options.heartbeatMs);
@@ -103,6 +109,7 @@ function buildContext(options: BuildAppOptions): ServerContext {
     transcripts.apply(event);
     events.publish(event);
   });
+  options.registry.accountUsage.onReading((usage) => events.publishAccountUsage(usage));
   return {
     config: new ConfigService(options.home),
     writer: new ConfigWriter(options.home),

@@ -4,10 +4,11 @@ import { toast } from '@suptron/ui/components/sonner';
 import { Link } from '@tanstack/react-router';
 import { Rocket, Trash2, WifiOff } from 'lucide-react';
 import { missionsApi } from '../../../api/missions';
-import { CostLabel } from '../../../components/cost-label';
+import { AccountUsageStrip } from '../../../components/account-usage-strip';
 import { EmptyState, PageContainer, PageHeader } from '../../../components/page';
 import { RelativeTime } from '../../../components/relative-time';
 import { StateBadge } from '../../../components/state-badge';
+import { UsageLabel } from '../../../components/usage-label';
 import { useMissionGroups, useMissionsState, usePageTitle } from '../MissionsProvider';
 import { taskName } from '../model/selectors';
 
@@ -49,7 +50,11 @@ function MissionRow({ mission }: { mission: MissionSummary }) {
             {mission.projectName} / {mission.assemblyName}
           </span>
           <span className="text-foreground">{taskName(mission)}</span>
-          <StateBadge state={mission.state} note={mission.note} />
+          <StateBadge
+            state={mission.state}
+            note={mission.note}
+            sideSlotAsking={mission.sideSlotsAsking !== undefined}
+          />
         </span>
         <span className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           {location !== null && (
@@ -60,7 +65,7 @@ function MissionRow({ mission }: { mission: MissionSummary }) {
           {!finished && mission.currentSlot && (
             <span data-testid="current-slot">Slot: {mission.currentSlot}</span>
           )}
-          <CostLabel cost={mission.cost} />
+          <UsageLabel usage={mission.usage} />
           <RelativeTime iso={mission.startedAt} />
         </span>
       </Link>
@@ -113,6 +118,7 @@ export function MissionsListPage() {
           <WifiOff aria-hidden="true" className="size-4" /> Connection lost, reconnecting
         </p>
       )}
+      <AccountUsageStrip className="mb-4" />
       {loaded && total === 0 ? (
         <EmptyMissionsHint />
       ) : (

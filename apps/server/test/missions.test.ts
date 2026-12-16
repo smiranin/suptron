@@ -20,13 +20,18 @@ import { testServer, type TestServer } from './helpers.js';
 const PING = 'ping';
 
 /**
- * Reads the event stream until `count` Mission events or resyncs and `pings` heartbeats arrived.
+ * Reads the event stream until `count` Mission events or resyncs and `pings` heartbeats arrived,
+ * or until a Mission event `until` holds for.
  * A `ping` is never counted as a Mission event; the names of the skipped events are kept apart.
  */
 async function readSse(
   url: string,
   count: number,
-  { timeoutMs = 5000, pings = 0 }: { timeoutMs?: number; pings?: number } = {},
+  {
+    timeoutMs = 5000,
+    pings = 0,
+    until,
+  }: { timeoutMs?: number; pings?: number; until?: (event: MissionEvent) => boolean } = {},
 ): Promise<{ ids: string[]; events: string[]; data: MissionEvent[]; skipped: string[] }> {
   const controller = new AbortController();
   const response = await fetch(url, { signal: controller.signal });
@@ -41,6 +46,7 @@ async function readSse(
   while (
     (data.length + names.filter((n) => n === 'resync').length < count ||
       skipped.filter((n) => n === PING).length < pings) &&
+    !(until && data.some(until)) &&
     Date.now() < deadline
   ) {
     const { value, done } = await reader.read();
@@ -385,6 +391,45 @@ describe('Missions routes', () => {
     ).toBe(true);
   });
 
+  it('measures the Usage of a Mission: on the list stream and in the summary', async () => {
+    const address = await s.app.listen({ host: '127.0.0.1', port: 0 });
+    s.engine.account.perResult = { current: 1, weekly: 0.5 };
+    s.host.seedPullRequest('main', { ci: 'success', unresolvedThreads: 0 });
+    const stream = readSse(`${address}/api/events`, Number.POSITIVE_INFINITY, {
+      until: (event) => event.type === 'mission.completed',
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    const id = (
+      await s.app.inject({ method: 'POST', url: '/api/missions', payload: s.startBody() })
+    ).json().id as string;
+    await s.waitForState(id, 'completed');
+    const updates = (await stream).data.flatMap((e) => (e.type === 'usage.updated' ? [e] : []));
+    expect(updates.length).toBeGreaterThan(0);
+    expect(updates.at(-1)!.usage.current.percent).toBeGreaterThan(0);
+    // The hooks the Usage is measured by stay off the list stream.
+    expect(
+      (await stream).data.some((e) => e.type === 'step.ended' || e.type === 'mission.working'),
+    ).toBe(false);
+
+    const account = s.engine.account.usage;
+    const grown = account.kind === 'windows' ? account : undefined;
+    const expected = {
+      current: { percent: grown!.current.percent, atLeast: false },
+      weekly: { percent: grown!.weekly.percent, atLeast: false },
+      precision: 'fine',
+      otherMissions: [],
+    };
+    await s.waitFor((es) =>
+      es.some(
+        (e) => e.type === 'usage.updated' && e.usage.current.percent === grown!.current.percent,
+      ),
+    );
+    const detail = (await s.app.inject({ method: 'GET', url: `/api/missions/${id}` })).json();
+    expect(detail.summary.usage).toEqual(expected);
+    const list = (await s.app.inject({ method: 'GET', url: '/api/missions' })).json();
+    expect(list[0].usage).toEqual(expected);
+  });
+
   it('sends its heartbeat as a ping event a page can see', async () => {
     const address = await s.app.listen({ host: '127.0.0.1', port: 0 });
     // The test server beats every 50 ms; three beats arrive well within the timeout.
@@ -539,5 +584,108 @@ describe('Missions routes', () => {
     expect(detail.sideSlots).toMatchObject([{ name: 'notes', status: 'done', starts: 2 }]);
     expect(detail.transcript.filter((t) => t.sideSlotOf === 'brief-writer')).toHaveLength(2);
     release();
+  });
+
+  it('asks Slot Questions, answers a Side Slot and switches one on both doors', async () => {
+    await s.cleanup();
+    const brief = briefAssembly();
+    const withSide = {
+      ...brief,
+      slots: [
+        { ...brief.slots[0]!, memoryMode: 'persistent' as const },
+        {
+          ...brief.slots[1]!,
+          sideSlots: [
+            {
+              name: 'notes',
+              unit: 'researcher',
+              mayAskCommander: true,
+              slotQuestions: [{ slot: 'researcher', text: 'What was missing?' }],
+            },
+            { name: 'log', unit: 'researcher' },
+          ],
+        },
+      ],
+    };
+    s = await testServer({
+      units: briefUnits(),
+      projects: [{ profile: noneProfile(), assemblies: [withSide] }],
+    });
+    s.engine.script('pilot', 'researcher', (call) =>
+      call.index === 0
+        ? [{ result: { output: 'Research done.' } }]
+        : [{ result: { output: 'The glossary.', handover: null } }],
+    );
+    s.engine.script('pilot', 'notes', [
+      {
+        question: [
+          {
+            question: 'Write it?',
+            header: 'Write',
+            options: [{ label: 'Yes', description: '' }],
+            multiSelect: false,
+          },
+        ],
+      },
+      { result: { output: 'Notes written.' } },
+    ]);
+    const OWN = { 'sec-fetch-site': 'same-origin' };
+    const id = (
+      await s.app.inject({
+        method: 'POST',
+        url: '/api/missions',
+        payload: { project: 'research', assembly: 'brief', task: { kind: 'text', text: '# Q' } },
+      })
+    ).json().id as string;
+    const turn = (door: 'app' | 'remote', name: string, on: unknown) =>
+      s[door].inject({
+        method: 'PUT',
+        url: `/api/missions/${id}/side-slots/${name}/switch`,
+        payload: { on },
+        headers: OWN,
+      });
+    expect((await turn('app', 'log', false)).statusCode).toBe(204);
+    expect((await turn('remote', 'log', true)).statusCode).toBe(204);
+    expect((await turn('remote', 'log', false)).statusCode).toBe(204);
+    expect((await turn('app', 'log', 'off')).statusCode).toBe(400);
+    expect((await turn('app', 'nope', false)).statusCode).toBe(404);
+
+    await s.waitFor((es) => es.some((e) => e.type === 'question.asked' && e.slot === 'notes'));
+    const asking = (
+      await s.remote.inject({ method: 'GET', url: `/api/missions/${id}`, headers: OWN })
+    ).json() as MissionDetail;
+    expect(asking.summary).toMatchObject({ state: 'running', sideSlotsAsking: ['notes'] });
+    expect(asking.sideSlotsOff).toEqual(['log']);
+    expect(asking.sideQuestions).toMatchObject([{ slot: 'notes' }]);
+    const running = await turn('app', 'notes', false);
+    expect(running.statusCode).toBe(409);
+    expect(running.json()).toMatchObject({ reason: 'side_slot_running' });
+    const answered = await s.remote.inject({
+      method: 'POST',
+      url: `/api/missions/${id}/answer`,
+      payload: { questionId: asking.sideQuestions[0]!.id, answers: { 'Write it?': 'Yes' } },
+      headers: OWN,
+    });
+    expect(answered.statusCode).toBe(204);
+    await s.waitForState(id, 'completed');
+
+    const detail = (
+      await s.app.inject({ method: 'GET', url: `/api/missions/${id}` })
+    ).json() as MissionDetail;
+    expect(detail.sideSlots.map((side) => [side.name, side.status])).toEqual([
+      ['notes', 'done'],
+      ['log', 'skipped'],
+    ]);
+    const notes = detail.transcript.find((t) => t.execution.slot === 'notes')!;
+    expect(notes.entries.map((e) => e.kind)).toEqual([
+      'slot_question',
+      'slot_answer',
+      'question',
+      'answer',
+      'note',
+    ]);
+    expect(notes.entries[1]).toMatchObject({ asked: 'researcher', answer: 'The glossary.' });
+    // a switched-off Side Slot has no run, hence no section
+    expect(detail.transcript.some((t) => t.execution.slot === 'log')).toBe(false);
   });
 });

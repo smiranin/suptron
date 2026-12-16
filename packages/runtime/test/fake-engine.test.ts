@@ -97,6 +97,38 @@ describe('FakeEngine', () => {
     expect(engine.calls[0]?.interrupted).toBe(true);
   });
 
+  it('answers the state of its account as it was set, and counts the reads', async () => {
+    const engine = new FakeEngine();
+    expect(await engine.readAccountUsage()).toMatchObject({
+      kind: 'windows',
+      current: { percent: 0, resetsAt: null },
+      weekly: { percent: 0, resetsAt: null },
+      precision: 'fine',
+    });
+    engine.account.usage = { kind: 'unknown', reason: 'offline', readAt: '' };
+    const read = await engine.readAccountUsage();
+    expect(read).toMatchObject({ kind: 'unknown', reason: 'offline' });
+    expect(Number.isNaN(Date.parse(read.readAt))).toBe(false);
+    expect(engine.account.reads).toBe(2);
+  });
+
+  it('lets its account grow with every result an agent reports', async () => {
+    const engine = new FakeEngine();
+    engine.account.perResult = { current: 2, weekly: 0.5 };
+    const before = await engine.readAccountUsage();
+    await sessionIdOf(engine.createAgent(spec));
+    await sessionIdOf(engine.createAgent(spec));
+    expect(await engine.readAccountUsage()).toMatchObject({
+      current: { percent: 4 },
+      weekly: { percent: 1 },
+    });
+    // A reading is a copy: what was read before does not change.
+    expect(before).toMatchObject({ current: { percent: 0 } });
+    engine.account.usage = { kind: 'no_windows', readAt: '' };
+    await sessionIdOf(engine.createAgent(spec));
+    expect(await engine.readAccountUsage()).toMatchObject({ kind: 'no_windows' });
+  });
+
   it('reuses a resumed session id', async () => {
     const engine = new FakeEngine();
     const id = await sessionIdOf(engine.createAgent(spec));

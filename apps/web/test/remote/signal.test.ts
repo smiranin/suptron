@@ -11,6 +11,7 @@ import {
   completedNoneDetail,
   interruptedDetail,
   runningDetail,
+  sideQuestionDetail,
   stoppedDetail,
   waitingDetail,
 } from '../fixtures/missions';
@@ -35,6 +36,22 @@ describe('the signal of a Mission', () => {
       slot: 'reviewer',
       cause: 'loop_limit',
     });
+  });
+
+  it('names a Side Slot that asks when the Mission has nothing stronger to tell', () => {
+    expect(signalOf(ready(initMissionPage(sideQuestionDetail())))).toEqual({
+      kind: 'sideQuestion',
+      sideSlot: 'docs',
+    });
+    const usage = sideQuestionDetail();
+    usage.summary.state = 'waiting_for_usage';
+    expect(signalOf(ready(initMissionPage(usage)))).toEqual({
+      kind: 'sideQuestion',
+      sideSlot: 'docs',
+    });
+    const attention = attentionDetail();
+    attention.sideQuestions = sideQuestionDetail().sideQuestions;
+    expect(signalOf(ready(initMissionPage(attention)))?.kind).toBe('attention');
   });
 
   it('tells a Stopped Mission by its reason and whether it can be resumed', () => {

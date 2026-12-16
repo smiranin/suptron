@@ -9,7 +9,7 @@ import { RetryForm } from './RetryForm';
  * The area under the transcript where the Commander acts. It is part of the panel's flow, not
  * an overlay, so it stays reachable above the phone's keyboard and never hides the transcript.
  */
-function ActionArea({ children }: { children: ReactNode }) {
+export function ActionArea({ children }: { children: ReactNode }) {
   return (
     <div
       className="border-border bg-background flex max-h-[60dvh] shrink-0 flex-col gap-4 overflow-y-auto border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))]"

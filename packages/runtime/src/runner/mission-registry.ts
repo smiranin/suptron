@@ -20,12 +20,14 @@ import {
   type SlotRecord,
 } from '../domain/mission.js';
 import type { Answers } from '../domain/transcript.js';
+import type { MissionUsage } from '../domain/usage.js';
 import type { Engine } from '../engine/index.js';
 import type { MissionEvent, MissionEventInput } from '../events/mission-event.js';
 import { TypedEmitter } from '../events/typed-emitter.js';
 import type { Checkout, GitClient } from '../git/types.js';
 import type { RepoHost } from '../host/index.js';
 import { slugify } from '../templates/index.js';
+import { AccountUsageReader, UsageTracker } from '../usage/index.js';
 import { capabilitiesOf } from '../workspace/kinds.js';
 import { busyKeyOf, openWorkspace } from '../workspace/open.js';
 import {
@@ -89,6 +91,10 @@ export interface MissionRecord {
   snapshot: MissionSnapshot | null;
   slots: SlotRecord[];
   sideSlots: SideSlotRecord[];
+  /** The question each asking Side Slot shows now; its `slot` is the Side Slot. */
+  sideQuestions: PendingQuestion[];
+  /** The Side Slots the Commander switched off for this Mission, in Assembly order. */
+  sideSlotsOff: string[];
   transcriptLost: boolean;
   resumable: boolean;
   pendingQuestion?: PendingQuestion;
@@ -123,6 +129,8 @@ export interface MissionRegistryDeps {
   ciNoneGraceMs?: number;
   ciWaitTimeoutMs?: number;
   usageResetMarginMs?: number;
+  /** Overrides how long after a stretch of work the settle reading of the Usage is taken (tests). */
+  usageSettleMs?: number;
   now?: () => Date;
   newId?: () => string;
 }
@@ -139,6 +147,9 @@ export const INTERRUPTED_BY_RESTART = 'Interrupted by a restart of the applicati
 /** Every Mission known since start: starts, controls, Workspace busy-ness, the ledger. */
 export class MissionRegistry {
   readonly events = new TypedEmitter<MissionEvent>();
+  /** Reads the state of the account's Usage Windows; one reader for every Mission and every page. */
+  readonly accountUsage: AccountUsageReader;
+  private readonly usageTracker: UsageTracker;
   private readonly entries = new Map<string, Entry>();
   /** Missions with a Resume under way: a second one is refused. */
   private readonly resuming = new Set<string>();
@@ -148,6 +159,27 @@ export class MissionRegistry {
   constructor(private readonly deps: MissionRegistryDeps) {
     this.ledger = new Ledger(deps.home);
     this.loadConfig = deps.loadConfig ?? defaultLoadConfig;
+    this.accountUsage = new AccountUsageReader(deps.engine, deps.now);
+    this.usageTracker = new UsageTracker({
+      reader: this.accountUsage,
+      initialUsage: (id) => this.entries.get(id)?.runner?.summary.usage,
+      onUsage: (id, usage) => this.recordUsage(id, usage),
+      ...(deps.usageSettleMs !== undefined && { settleMs: deps.usageSettleMs }),
+    });
+    this.events.onAny((event) => this.usageTracker.handle(event));
+  }
+
+  /** Writes a newly measured Usage into the Mission's summary and tells the pages. */
+  private recordUsage(id: string, usage: MissionUsage): void {
+    const runner = this.entries.get(id)?.runner;
+    if (!runner) return;
+    runner.recordUsage(usage);
+    this.emit(id, { type: 'usage.updated', missionId: id, usage });
+  }
+
+  /** Drops the pending readings of the Usage (tests and shutdown). */
+  dispose(): void {
+    this.usageTracker.dispose();
   }
 
   get home(): string {
@@ -169,6 +201,8 @@ export class MissionRegistry {
         snapshot: entry.snapshot,
         slots: structuredClone(runner.slotRecords()),
         sideSlots: runner.sideSlotRecords(),
+        sideQuestions: structuredClone(runner.sideQuestions()),
+        sideSlotsOff: runner.sideSlotsOff(),
         transcriptLost: entry.transcriptLost,
         resumable: runner.state === 'stopped' && entry.origin !== null,
         ...(runner.pendingQuestion && { pendingQuestion: structuredClone(runner.pendingQuestion) }),
@@ -184,6 +218,8 @@ export class MissionRegistry {
       snapshot: entry.snapshot,
       slots: structuredClone(recovered.slots),
       sideSlots: structuredClone(recovered.sideSlots ?? []),
+      sideQuestions: [],
+      sideSlotsOff: [...(recovered.resume?.progress.sideSlotsOff ?? [])],
       transcriptLost: true,
       resumable: recovered.resume !== undefined,
       seq: entry.seq,
@@ -463,7 +499,12 @@ export class MissionRegistry {
           usageResetMarginMs: this.deps.usageResetMarginMs,
         }),
       },
-      resume && { progress: resume.progress, records: resume.records, sideSlots: resume.sideSlots },
+      resume && {
+        progress: resume.progress,
+        records: resume.records,
+        sideSlots: resume.sideSlots,
+        ...(resume.usage && { usage: resume.usage }),
+      },
     );
     entry.runner = runner;
     entry.core = core;
@@ -490,6 +531,7 @@ export class MissionRegistry {
       );
     }
     const slots = entry.runner ? entry.runner.slotRecords() : entry.recovered!.slots;
+    const usage = this.summaryOf(id)!.usage;
     this.resuming.add(id);
     try {
       const missionDir = missionFolder(this.deps.home, id);
@@ -526,6 +568,7 @@ export class MissionRegistry {
         progress,
         records: structuredClone(slots),
         sideSlots: structuredClone(sideSlots),
+        ...(usage && { usage }),
         ...(coreSessionId !== undefined && { coreSessionId }),
       });
       await this.writeLedger();
@@ -572,7 +615,22 @@ export class MissionRegistry {
   }
 
   /**
-   * Runs a failed or interrupted Side Slot of a Mission that is not Stopped once more. A Completed
+   * Switches a Side Slot of a Mission on or off for its next turn. A Mission recovered after a
+   * restart has no Runner to hold the switch until it is resumed.
+   */
+  switchSideSlot(id: string, name: string, on: boolean): void {
+    const entry = this.requireEntry(id);
+    if (!entry.runner) {
+      throw new MissionStateError(
+        'side_slot_not_switchable',
+        'A Side Slot of a Stopped Mission can be switched once the Mission is resumed',
+      );
+    }
+    entry.runner.switchSideSlot(name, on);
+  }
+
+  /**
+   * Runs a failed, interrupted or skipped Side Slot of a Mission that is not Stopped once more. A Completed
    * Mission holds its Workspace again for the run, so it is refused while another one holds it.
    */
   runSideSlot(id: string, name: string): void {
@@ -630,8 +688,10 @@ export class MissionRegistry {
     const recovered: MissionSummary[] = [];
     for (const [id, raw] of Object.entries(content)) {
       if (this.entries.has(id) || !raw?.summary) continue;
-      const { usageResetsAt: _dropped, ...kept } = raw.summary;
-      void _dropped;
+      // Nothing waits for usage or for an answer any more.
+      const { usageResetsAt: _usage, sideSlotsAsking: _asking, ...kept } = raw.summary;
+      void _usage;
+      void _asking;
       const resume = raw.resume && {
         ...raw.resume,
         snapshot: readStoredSnapshot(raw.resume.snapshot),
@@ -726,9 +786,11 @@ const LEDGER_EVENT_TYPES: ReadonlySet<MissionEvent['type']> = new Set<MissionEve
   'slot.skipped',
   'core.resolved',
   'cost.updated',
+  'usage.updated',
   'side_slot.waiting',
   'side_slot.started',
   'side_slot.ended',
+  'side_slot.switched',
   'mission.state',
   'mission.resumed',
   'mission.reported',

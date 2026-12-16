@@ -8,9 +8,10 @@ import type {
 } from '../core-agent/index.js';
 import type { CheckResult } from '../domain/check.js';
 import { addCost, ZERO_COST, type Cost } from '../domain/cost.js';
-import { readHandoverStatus, withHandover, type HandoverStatus } from '../domain/handover.js';
+import { readHandoverStatus, type HandoverStatus } from '../domain/handover.js';
 import {
   CORE_SLOT_NAME,
+  sideSlotsAddendum,
   type MissionAttention,
   type MissionResult,
   type MissionState,
@@ -22,12 +23,17 @@ import {
   type SlotRecord,
 } from '../domain/mission.js';
 import type { Answers } from '../domain/transcript.js';
+import type { MissionUsage } from '../domain/usage.js';
 import type { AgentEvent, AgentHandle, Engine } from '../engine/index.js';
 import type { MissionEventInput } from '../events/mission-event.js';
-import { buildGuard, type Workspace } from '../workspace/workspace.js';
+import type { Workspace } from '../workspace/workspace.js';
 import { buildContextBundle } from './context.js';
-import { SubPilotLog, reportedEvent, subAgentSpecs } from './pilot-events.js';
-import { SideSlots } from './side-slots.js';
+import { SubPilotLog, reportedEvent } from './pilot-events.js';
+import { pilotSpec } from './pilot-spec.js';
+import { QuestionQueue } from './question-queue.js';
+import { SessionTurns } from './session-turns.js';
+import { SideSlots, type AskSlotRequest } from './side-slots.js';
+import { SLOT_QUESTION_STOPPED, askSlotQuestion, type SlotAnswer } from './slot-questions.js';
 import { missionFolder } from './task.js';
 
 export interface RunnerDeps {
@@ -76,6 +82,10 @@ export interface RunnerProgress {
   openRounds?: string[];
   /** The report is written: only Side Slots were awaited, and a Resume completes the Mission. */
   result?: MissionResult;
+  /** The Side Slots the Commander switched off for this Mission. */
+  sideSlotsOff?: string[];
+  /** Side Slots that had not ended when the report was written, and those run again after it. */
+  openAtReport?: string[];
 }
 
 /** What a resumed Runner starts from. */
@@ -83,6 +93,8 @@ export interface RunnerRestore {
   progress: RunnerProgress;
   records: SlotRecord[];
   sideSlots: SideSlotRecord[];
+  /** The Usage the Mission had when it stopped; what is measured from now on adds to it. */
+  usage?: MissionUsage;
 }
 
 export interface MissionMeta {
@@ -136,11 +148,6 @@ export const USAGE_CONTINUE_PROMPT =
 export const RESUME_NOTE =
   'The Commander resumed the Mission: the previous Attempt at this Slot was interrupted.';
 
-interface QueuedQuestion extends PendingQuestion {
-  respond(answers: Answers): void;
-  dismiss(): void;
-}
-
 type SlotExecution =
   { kind: 'output'; output: string } | { kind: 'interrupted' } | { kind: 'error'; message: string };
 
@@ -182,6 +189,7 @@ export class Runner {
   readonly records = new Map<string, SlotRecord>();
   pendingQuestion: PendingQuestion | undefined;
   attention: MissionAttention | undefined;
+  /** The Core's report as it was written; the part plain code adds is never kept in it. */
   result: MissionResult | undefined;
 
   private stopRequested = false;
@@ -189,12 +197,22 @@ export class Runner {
   /** Resolved by the timer at the reset of the usage limit, or by Stop. */
   private usageWait: Deferred<void> | null = null;
   private currentHandle: AgentHandle | null = null;
-  /**
-   * Questions the Pilot asked and the Commander has not answered, oldest first. A Pilot may ask
-   * several in one turn (parallel tool calls); they are shown one at a time, and the Pilot resumes
-   * when every one of them is answered, so none may be dropped.
-   */
-  private questions: QueuedQuestion[] = [];
+  /** Questions the Pilot at work asked and the Commander has not answered. */
+  private readonly questions = new QuestionQueue({
+    shown: (question) => this.present(question),
+    answered: (question, answers) => {
+      this.pendingQuestion = undefined;
+      this.deps.emit({
+        type: 'question.answered',
+        missionId: this.meta.id,
+        slot: question.slot,
+        questionId: question.id,
+        answers,
+      });
+    },
+  });
+  /** Keeps an Attempt and a Slot Question of one Slot from running in its session at once. */
+  private readonly turns = new SessionTurns();
   private checkAbort: AbortController | null = null;
   private readonly sessions = new Map<string, string>();
   private readonly slotOutputs = new Map<string, string>();
@@ -222,6 +240,12 @@ export class Runner {
   /** What the Pilot of the Attempt under way did with its Sub-pilots. */
   private subPilotLog = new SubPilotLog([]);
   private readonly sideSlots: SideSlots;
+  /** The Side Slots the report could not tell the end of: plain code adds it to the report. */
+  private readonly openAtReport = new Set<string>();
+  /** True while the report is written and only the end of the Side Slots is awaited. */
+  private waitingForSideSlots = false;
+  /** The value of the last `mission.working` event. */
+  private working = false;
 
   constructor(
     private readonly snapshot: MissionSnapshot,
@@ -268,15 +292,25 @@ export class Runner {
         this.addMissionCost(cost);
         return this.totalCost;
       },
+      askSlot: (request) => this.askSlot(request),
+      onAskingChanged: () => {
+        const asking = this.sideSlots.asking();
+        if (asking.length > 0) this.summary.sideSlotsAsking = asking;
+        else delete this.summary.sideSlotsAsking;
+      },
+      onWorkingChanged: () => this.reportWorking(),
     });
     if (restore) this.restore(restore);
   }
 
   /** Takes over where a stopped or interrupted Runner of this Mission stood. */
-  private restore({ progress, records, sideSlots }: RunnerRestore): void {
-    this.sideSlots.restore(sideSlots);
+  private restore({ progress, records, sideSlots, usage }: RunnerRestore): void {
+    this.sideSlots.restore(sideSlots, progress.sideSlotsOff ?? []);
+    if (usage) this.summary.usage = structuredClone(usage);
+    for (const name of progress.openAtReport ?? []) this.openAtReport.add(name);
     if (progress.result) {
       this.result = progress.result;
+      this.waitingForSideSlots = true;
       if (progress.result.pr) this.summary.pr = progress.result.pr;
     }
     for (const record of records) {
@@ -305,6 +339,7 @@ export class Runner {
 
   /** Where the Mission stands, for the ledger. */
   progress(): RunnerProgress {
+    const sideSlotsOff = this.sideSlots.switchedOff();
     return structuredClone({
       slot: this.snapshot.assembly.slots[this.index]!.name,
       ...(this.feedback && { feedback: this.feedback }),
@@ -318,6 +353,8 @@ export class Runner {
       slotOutputs: Object.fromEntries(this.slotOutputs),
       openRounds: [...this.openRounds],
       ...(this.result && { result: this.result }),
+      ...(sideSlotsOff.length > 0 && { sideSlotsOff }),
+      ...(this.openAtReport.size > 0 && { openAtReport: [...this.openAtReport] }),
     });
   }
 
@@ -334,6 +371,26 @@ export class Runner {
   /** Stops one running Side Slot of this Mission. */
   stopSideSlot(name: string): Promise<void> {
     return this.sideSlots.stopOne(name);
+  }
+
+  /** Switches a Side Slot of this Mission on or off for its next turn. */
+  switchSideSlot(name: string, on: boolean): void {
+    this.sideSlots.setSwitch(name, on);
+  }
+
+  /** The Side Slots the Commander switched off for this Mission, in Assembly order. */
+  sideSlotsOff(): string[] {
+    return this.sideSlots.switchedOff();
+  }
+
+  /** The question each asking Side Slot shows now, in Assembly order. */
+  sideQuestions(): PendingQuestion[] {
+    return this.sideSlots.questions();
+  }
+
+  /** Takes the Mission's Usage as it was last measured. */
+  recordUsage(usage: MissionUsage): void {
+    this.summary.usage = structuredClone(usage);
   }
 
   /** The Core's cost, reported by the Core client. */
@@ -359,6 +416,26 @@ export class Runner {
   reportCoreIdle(): void {
     if (this.finishedForGood()) return;
     this.deps.emit({ type: 'core.idle', missionId: this.meta.id });
+    this.deps.emit({
+      type: 'step.ended',
+      missionId: this.meta.id,
+      kind: 'core_call',
+      slot: CORE_SLOT_NAME,
+    });
+  }
+
+  /**
+   * Tells, when it changed, whether anything of the Mission works: the Mission runs its Slots, or
+   * a Side Slot runs without waiting for the Commander. A Stopped Mission never works: its Side
+   * Slots are being interrupted.
+   */
+  private reportWorking(): void {
+    const working =
+      this.state !== 'stopped' &&
+      ((this.state === 'running' && !this.waitingForSideSlots) || this.sideSlots.working());
+    if (working === this.working) return;
+    this.working = working;
+    this.deps.emit({ type: 'mission.working', missionId: this.meta.id, working });
   }
 
   /**
@@ -371,6 +448,7 @@ export class Runner {
 
   run(): Promise<void> {
     if (!this.finished) {
+      this.reportWorking();
       this.finished = this.execute().catch(async (error: unknown) => {
         if (!(error instanceof StopRequested)) {
           this.deps.emit({
@@ -390,8 +468,7 @@ export class Runner {
   async stop(): Promise<void> {
     if (this.finishedForGood()) return;
     this.stopRequested = true;
-    for (const question of this.questions) question.dismiss();
-    this.questions = [];
+    this.questions.dismissAll();
     this.checkAbort?.abort();
     this.usageWait?.resolve();
     await this.currentHandle?.interrupt();
@@ -420,7 +497,10 @@ export class Runner {
     }
     const reopen = this.state === 'completed';
     this.sideSlots.runAgain(name);
+    // After the report its end is told by the part plain code adds to it.
+    if (this.result) this.openAtReport.add(name);
     if (!reopen) return;
+    this.waitingForSideSlots = true;
     this.setState('running');
     this.finished = this.sideSlots.idle().then(() => {
       if (this.stopRequested) this.finishStopped();
@@ -442,29 +522,62 @@ export class Runner {
     );
   }
 
+  /**
+   * Answers the question the Pilot at work shows, or the one an asking Side Slot shows. An
+   * answer to a Side Slot leaves the Mission's state as it is: the Mission never waited for it.
+   */
   answer(questionId: string, answers: Answers): void {
-    const question = this.questions[0];
-    if (!question || question.id !== questionId) {
-      throw new MissionStateError('no_such_question', `No pending question ${questionId}`);
+    if (this.questions.answer(questionId, answers)) {
+      if (!this.questions.shown()) this.setState('running');
+      return;
     }
-    this.questions.shift();
-    this.pendingQuestion = undefined;
-    question.respond(answers);
-    this.deps.emit({
-      type: 'question.answered',
-      missionId: this.meta.id,
-      slot: question.slot,
-      questionId,
-      answers,
+    if (this.sideSlots.answer(questionId, answers)) return;
+    throw new MissionStateError('no_such_question', `No pending question ${questionId}`);
+  }
+
+  /**
+   * Puts a Slot Question to the Pilot of a Slot, in the session the Slot kept, after every turn
+   * already queued in that session. No answer: the Slot is unknown, keeps no session or has not
+   * ended an Attempt yet, or the Side Slot was stopped while it waited for its turn.
+   */
+  private askSlot({ slot: name, text, signal, onActivity }: AskSlotRequest): Promise<SlotAnswer> {
+    const none = (reason: string): SlotAnswer => ({ kind: 'none', reason, cost: ZERO_COST });
+    const slot = this.snapshot.assembly.slots.find((s) => s.name === name);
+    if (!slot) return Promise.resolve(none('there is no Slot of that name'));
+    if (slot.memoryMode !== 'persistent') {
+      return Promise.resolve(none('its Memory Mode is fresh, so it keeps no session'));
+    }
+    let started = false;
+    const turn = this.turns.run(name, async () => {
+      started = true;
+      const sessionId = this.sessions.get(name);
+      if (sessionId === undefined)
+        return none('that Slot has not ended an Attempt in this Mission');
+      const answer = await askSlotQuestion(
+        { engine: this.deps.engine, meta: this.meta, workspace: this.deps.workspace },
+        { slot, sessionId, text, signal, onActivity },
+      );
+      if (answer.kind === 'answer' && answer.sessionId !== sessionId) {
+        this.sessions.set(name, answer.sessionId);
+        this.deps.onProgress?.();
+      }
+      return answer;
     });
-    const next = this.questions[0];
-    if (next) this.present(next);
-    else this.setState('running');
+    // A Stop while the question waits for its turn ends the wait at once; once the turn runs,
+    // the turn itself answers the Stop.
+    const left = new Promise<SlotAnswer>((resolve) => {
+      const leave = () => {
+        if (!started) resolve(none(SLOT_QUESTION_STOPPED));
+      };
+      if (signal.aborted) leave();
+      else signal.addEventListener('abort', leave, { once: true });
+    });
+    return Promise.race([turn, left]);
   }
 
   /** Shows one queued question to the Commander and waits for them. */
-  private present(question: QueuedQuestion): void {
-    this.pendingQuestion = { id: question.id, slot: question.slot, questions: question.questions };
+  private present(question: PendingQuestion): void {
+    this.pendingQuestion = question;
     this.deps.emit({
       type: 'question.asked',
       missionId: this.meta.id,
@@ -757,7 +870,28 @@ export class Runner {
       };
     }
     if (this.stopRequested) return { kind: 'interrupted' };
+    try {
+      return await this.turns.run(slot.name, () => this.runAttempt(slot, prompt, interrupted));
+    } finally {
+      this.deps.emit({
+        type: 'step.ended',
+        missionId: this.meta.id,
+        kind: 'attempt',
+        slot: slot.name,
+      });
+    }
+  }
 
+  /**
+   * Every turn of one Attempt, from the composed prompt to its end: a session that is gone is
+   * replaced by the next best, a usage limit is waited out and the same session goes on.
+   */
+  private async runAttempt(
+    slot: ResolvedSlot,
+    prompt: string,
+    interrupted: boolean,
+  ): Promise<SlotExecution> {
+    if (this.stopRequested) return { kind: 'interrupted' };
     // The sessions the Attempt may continue, best first; the last resort is a new one.
     const sessions: (string | undefined)[] = [];
     // After a Resume: the session of the interrupted Attempt, whatever the Memory Mode.
@@ -795,27 +929,15 @@ export class Runner {
 
   /** One turn of the Slot's Pilot, from the prompt to its result, its error or a usage limit. */
   private async runPilot(slot: ResolvedSlot, run: PilotRun): Promise<PilotOutcome> {
-    const handle = this.deps.engine.createAgent({
-      role: 'pilot',
-      label: slot.name,
-      model: slot.model,
-      systemPrompt: { rules: slot.rules, instructions: withHandover(slot.instructions) },
-      cwd: this.deps.workspace.cwd,
-      additionalDirectories: [
-        this.meta.taskPath,
-        missionFolder(this.meta.configHome, this.meta.id),
-      ],
-      allowQuestions: slot.mayAskCommander,
-      ...(slot.subPilots.length > 0 && { subAgents: subAgentSpecs(slot.subPilots) }),
-      ...(run.resume !== undefined && { resumeSessionId: run.resume }),
-      guard: buildGuard(this.deps.workspace, {
-        taskPath: this.meta.taskPath,
-        taskDocuments: this.meta.taskDocuments,
-        configHome: this.meta.configHome,
-        missionFolder: missionFolder(this.meta.configHome, this.meta.id),
-        outerFolders: this.meta.outerFolders ?? [],
+    const handle = this.deps.engine.createAgent(
+      pilotSpec({
+        slot,
+        meta: this.meta,
+        workspace: this.deps.workspace,
+        allowQuestions: slot.mayAskCommander,
+        ...(run.resume !== undefined && { resumeSessionId: run.resume }),
       }),
-    });
+    );
     this.currentHandle = handle;
     let output: string | null = null;
     let error: string | null = null;
@@ -861,8 +983,6 @@ export class Runner {
               respond: event.respond,
               dismiss: event.dismiss,
             });
-            // A second question while one is pending waits its turn; the Commander sees one at a time.
-            if (this.questions.length === 1) this.present(this.questions[0]!);
             break;
           case 'session':
             sessionId = event.sessionId;
@@ -885,7 +1005,7 @@ export class Runner {
       error = errorMessage(caught);
     } finally {
       this.currentHandle = null;
-      this.questions = [];
+      this.questions.dismissAll();
       this.pendingQuestion = undefined;
       await handle.close().catch(() => undefined);
     }
@@ -1133,11 +1253,14 @@ export class Runner {
   private async complete(exitSlot: ResolvedSlot): Promise<void> {
     const pr = await this.deps.workspace.pullRequest();
     const sideSlots = this.sideSlots.list();
+    const switchedOff = this.sideSlots.switchedOff();
     let report: string;
     try {
+      // The report carries no numbers of cost, so the Core is given none.
       report = await this.deps.core.finalReport({
-        slots: this.slotRecords(),
-        ...(sideSlots.length > 0 && { sideSlots }),
+        slots: this.slotRecords().map(withoutCost),
+        ...(sideSlots.length > 0 && { sideSlots: sideSlots.map(withoutCost) }),
+        ...(switchedOff.length > 0 && { switchedOff }),
         ...(pr && { pr }),
         workspace: this.deps.workspace.fragment,
       });
@@ -1145,23 +1268,35 @@ export class Runner {
       report = `The Core could not write the report: ${errorMessage(error)}`;
     }
     this.throwIfStopping();
+    // The Core was given the records as they were before it wrote: those still open then.
+    for (const record of sideSlots) {
+      if (record.status === 'waiting' || record.status === 'running') {
+        this.openAtReport.add(record.name);
+      }
+    }
     this.result = { report, pr, exitSlot: exitSlot.name };
     if (pr) this.summary.pr = pr;
     this.summary.currentSlot = null;
     this.deps.emit({ type: 'mission.reported', missionId: this.meta.id, result: this.result });
+    this.waitingForSideSlots = true;
+    this.reportWorking();
     await this.sideSlots.idle();
     this.throwIfStopping();
     this.finishCompleted();
   }
 
-  /** Completed, with the result the report gave. */
+  /**
+   * Completed, with the result the report gave. The Side Slots that had not ended when the Core
+   * wrote it are told by a part plain code adds: how each of them ended.
+   */
   private finishCompleted(): void {
     const result = this.result!;
+    const addendum = sideSlotsAddendum(this.sideSlots.list(), [...this.openAtReport]);
     this.setState('completed');
     this.deps.emit({
       type: 'mission.completed',
       missionId: this.meta.id,
-      report: result.report,
+      report: addendum === '' ? result.report : `${result.report}\n\n${addendum}`,
       pr: result.pr,
       exitSlot: result.exitSlot,
       slots: this.slotRecords(),
@@ -1191,6 +1326,7 @@ export class Runner {
     this.state = state;
     this.summary.state = state;
     this.deps.emit({ type: 'mission.state', missionId: this.meta.id, state, ...extra });
+    this.reportWorking();
   }
 
   private addCost(slotName: string, cost: Cost): void {
@@ -1230,6 +1366,10 @@ export class MissionStateError extends Error {
       | 'cannot_resume'
       | 'side_slot_not_running'
       | 'side_slot_not_runnable'
+      /** A switch of a Side Slot that runs. */
+      | 'side_slot_running'
+      /** A switch of a Side Slot of a Mission without a Runner: a Stopped one. */
+      | 'side_slot_not_switchable'
       | 'not_found',
     message: string,
   ) {
@@ -1242,6 +1382,13 @@ function hasLoop(
   slot: ResolvedSlot,
 ): slot is ResolvedSlot & { loop: NonNullable<ResolvedSlot['loop']> } {
   return slot.loop !== undefined && slot.loop !== null;
+}
+
+/** A record without its recorded price. */
+function withoutCost<T extends { cost: Cost }>(record: T): Omit<T, 'cost'> {
+  const { cost: _cost, ...rest } = record;
+  void _cost;
+  return rest;
 }
 
 /** What the Core and the Commander are told about a Handover that is not `done`. */

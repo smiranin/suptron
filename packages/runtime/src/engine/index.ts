@@ -1,5 +1,6 @@
 import type { Cost } from '../domain/cost.js';
 import type { AgentMarker, Answers, Question } from '../domain/transcript.js';
+import type { AccountUsage } from '../domain/usage.js';
 import type { ActivityPhase } from '../events/mission-event.js';
 
 export interface ModelInfo {
@@ -125,4 +126,9 @@ export interface Engine {
   systemText(spec: SystemTextSpec): string;
   healthCheck(): Promise<HealthStatus>;
   createAgent(spec: AgentSpec): AgentHandle;
+  /**
+   * Reads the state of the account's Usage Windows. Asks no model and never rejects:
+   * what cannot be read is the kind 'unknown' with a reason.
+   */
+  readAccountUsage(): Promise<AccountUsage>;
 }

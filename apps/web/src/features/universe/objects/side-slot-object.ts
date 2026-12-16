@@ -16,6 +16,7 @@ const SIDE_SLOT_LIGHT: Record<SideSlotPiece['status'], { color: number; glow: nu
   done: { color: WORLD.palette.done, glow: WORLD.glow.on },
   failed: { color: WORLD.palette.failed, glow: WORLD.glow.on },
   interrupted: { color: WORLD.palette.waiting, glow: WORLD.glow.dim },
+  skipped: { color: WORLD.palette.waiting, glow: WORLD.glow.dim },
 };
 
 /** A small shuttle on its own pad beside its Slot's dock; the pad's light tells its status. */

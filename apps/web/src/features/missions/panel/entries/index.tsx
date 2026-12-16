@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronRight,
   MessageCircleQuestion,
+  MessageSquareQuote,
   StickyNote,
   XCircle,
 } from 'lucide-react';
@@ -196,6 +197,39 @@ export function AnswerEntry({ entry }: { entry: Extract<TranscriptEntry, { kind:
   );
 }
 
+/** A Slot Question put for the Side Slot to the Pilot of an earlier Slot. */
+export function SlotQuestionEntry({
+  entry,
+}: {
+  entry: Extract<TranscriptEntry, { kind: 'slot_question' }>;
+}) {
+  return (
+    <div className={cn(ROW, 'flex flex-col gap-1')} data-entry="slot_question">
+      <div className="text-muted-foreground flex items-center gap-2 text-xs font-semibold tracking-wider uppercase">
+        <MessageSquareQuote aria-hidden="true" className="size-4" />
+        Slot Question to the Pilot of {entry.asked}
+      </div>
+      <p className="m-0 whitespace-pre-wrap">{entry.text}</p>
+    </div>
+  );
+}
+
+/** The answer of the Pilot of an earlier Slot to a Slot Question. */
+export function SlotAnswerEntry({
+  entry,
+}: {
+  entry: Extract<TranscriptEntry, { kind: 'slot_answer' }>;
+}) {
+  return (
+    <div className={cn(ROW, 'flex flex-col gap-1')} data-entry="slot_answer">
+      <div className="text-muted-foreground text-xs font-semibold tracking-wider uppercase">
+        Answer of the Pilot of {entry.asked}
+      </div>
+      <Markdown text={entry.answer} />
+    </div>
+  );
+}
+
 export function NoteEntry({ entry }: { entry: Extract<TranscriptEntry, { kind: 'note' }> }) {
   return (
     <div className={cn(ROW, 'bg-warning/10 flex items-start gap-2')} data-entry="note">
@@ -233,5 +267,9 @@ export function Entry({ entry }: { entry: TranscriptEntry }) {
       return <NoteEntry entry={entry} />;
     case 'error':
       return <ErrorEntry entry={entry} />;
+    case 'slot_question':
+      return <SlotQuestionEntry entry={entry} />;
+    case 'slot_answer':
+      return <SlotAnswerEntry entry={entry} />;
   }
 }

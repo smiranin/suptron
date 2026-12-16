@@ -90,6 +90,8 @@ export function initMissionPage(
     ships: detail.ships,
     slots: Object.fromEntries(detail.slots.map((s) => [s.name, s])),
     sideSlots: detail.sideSlots,
+    sideQuestions: detail.sideQuestions,
+    sideSlotsOff: detail.sideSlotsOff,
     slotOrder: [...detail.assembly.slots.map((s) => s.name), CORE],
     sections: detail.transcript.map((s) => ({ ...s, entries: [...s.entries] })),
     current: detail.transcript.at(-1)?.execution ?? null,
@@ -260,6 +262,30 @@ export function withState(
     state: event.state,
     ...(event.state === 'waiting_for_usage' &&
       event.resetsAt !== undefined && { usageResetsAt: event.resetsAt }),
+  };
+}
+
+/**
+ * The summary with the Side Slot `sideSlot` added to or removed from those that wait for the
+ * Commander's answer; the list is absent when no Side Slot asks.
+ */
+export function withSideSlotAsking(
+  summary: MissionSummary,
+  sideSlot: string,
+  asking: boolean,
+): MissionSummary {
+  const { sideSlotsAsking: previous = [], ...rest } = summary;
+  const others = previous.filter((name) => name !== sideSlot);
+  const next = asking ? [...others, sideSlot] : others;
+  return next.length > 0 ? { ...rest, sideSlotsAsking: next } : rest;
+}
+
+/** The state after a Side Slot's run ended or its question was answered: no question of it is open. */
+function withoutSideQuestion(state: ReadyMissionState, sideSlot: string): ReadyMissionState {
+  return {
+    ...state,
+    sideQuestions: state.sideQuestions.filter((q) => q.slot !== sideSlot),
+    summary: withSideSlotAsking(state.summary, sideSlot, false),
   };
 }
 
@@ -488,6 +514,15 @@ function applyEvent(state: ReadyMissionState, event: MissionEvent, now: number):
         questionId: event.questionId,
         questions: event.questions,
       });
+      // A Side Slot's question: the Mission does not wait, the panel stays where it is.
+      if (event.sideSlotOf !== undefined) {
+        const question = { id: event.questionId, slot: event.slot, questions: event.questions };
+        return {
+          ...next,
+          sideQuestions: [...next.sideQuestions.filter((q) => q.slot !== event.slot), question],
+          summary: withSideSlotAsking(next.summary, event.slot, true),
+        };
+      }
       return {
         ...next,
         pendingQuestion: { id: event.questionId, slot: event.slot, questions: event.questions },
@@ -500,6 +535,7 @@ function applyEvent(state: ReadyMissionState, event: MissionEvent, now: number):
         questionId: event.questionId,
         answers: event.answers,
       });
+      if (event.sideSlotOf !== undefined) return withoutSideQuestion(next, event.slot);
       const { pendingQuestion: _dropped, ...rest } = next;
       void _dropped;
       // The Commander wants to see what their answer sets in motion: follow the Slot that asked.
@@ -527,6 +563,8 @@ function applyEvent(state: ReadyMissionState, event: MissionEvent, now: number):
         summary: { ...base.summary, cost: { ...event.missionTotal, estimated: true } },
       };
     }
+    case 'usage.updated':
+      return { ...base, summary: { ...base.summary, usage: event.usage } };
     case 'side_slot.waiting':
       return {
         ...base,
@@ -554,10 +592,14 @@ function applyEvent(state: ReadyMissionState, event: MissionEvent, now: number):
       };
     }
     case 'side_slot.ended': {
-      const next = appendEntry(base, event, {
-        kind: 'note',
-        text: sideSlotEndedNote(event.status, event.note),
-      });
+      // An open question of the Side Slot ends with its run, without an event of its own.
+      const next = withoutSideQuestion(
+        appendEntry(base, event, {
+          kind: 'note',
+          text: sideSlotEndedNote(event.status, event.note),
+        }),
+        event.slot,
+      );
       return {
         ...next,
         sideSlots: withSideSlot(next, event.slot, event.parent, (record) => ({
@@ -567,6 +609,22 @@ function applyEvent(state: ReadyMissionState, event: MissionEvent, now: number):
         })),
       };
     }
+    case 'side_slot.switched': {
+      const others = base.sideSlotsOff.filter((name) => name !== event.slot);
+      return { ...base, sideSlotsOff: event.on ? others : [...others, event.slot] };
+    }
+    case 'slot_question.asked':
+      return appendEntry(base, event, {
+        kind: 'slot_question',
+        asked: event.asked,
+        text: event.text,
+      });
+    case 'slot_question.answered':
+      return appendEntry(base, event, {
+        kind: 'slot_answer',
+        asked: event.asked,
+        answer: event.answer,
+      });
     case 'side_slots.left_out':
       return appendEntry(base, event, { kind: 'note', text: SIDE_SLOTS_LEFT_OUT_NOTE });
     case 'mission.reported':

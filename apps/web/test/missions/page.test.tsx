@@ -9,6 +9,7 @@ import {
   interruptedDetail,
   runningDetail,
   runningFolderDetail,
+  sideQuestionDetail,
   waitingDetail,
 } from '../fixtures/missions';
 import { renderApp } from '../render';
@@ -235,6 +236,97 @@ describe('Mission page', () => {
     await waitFor(() => expect(screen.getByTestId('mission-banners')).toHaveTextContent('Stopped'));
     expect(screen.queryByRole('button', { name: /Stop/ })).toBeNull();
     expect(screen.getByRole('button', { name: /Dismiss/ })).toBeInTheDocument();
+  });
+
+  it('shows the Usage in the header and the panel, Shares in place of costs, and takes a late Usage', async () => {
+    const home = useFakeHome();
+    const detail = runningDetail();
+    detail.summary.usage = { ...detail.summary.usage!, otherMissions: ['m-a', 'm-b'] };
+    home.seedMissions(detail, completedNoneDetail(), completedDetail());
+    const user = userEvent.setup();
+    const { router } = renderApp('/missions/m-running', home.live);
+    await screen.findByTestId('mission-page');
+    const header = () => screen.getByTestId('mission-header');
+    expect(within(header()).getByTestId('usage-label')).toHaveTextContent(
+      'Usage: current +9.6% · weekly +4.8%',
+    );
+    expect(within(card('implementer')).getByTestId('share-label')).toHaveTextContent('Share 71.4%');
+
+    await user.click(screen.getByRole('button', { name: 'Core' }));
+    const view = await screen.findByTestId('mission-level-view');
+    expect(within(view).getByTestId('usage-label')).toHaveTextContent(
+      'Usage: current +9.6% · weekly +4.8%',
+    );
+    const notes = within(view).getByTestId('usage-notes');
+    expect(notes).toHaveTextContent('Holds everything the account did while this Mission worked.');
+    expect(notes).toHaveTextContent('2 other Missions worked at the same time.');
+    const table = within(view).getByTestId('slots-table');
+    expect(within(table).getByRole('columnheader', { name: 'Share' })).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: 'Cost' })).toBeNull();
+    const shares = within(table)
+      .getAllByTestId('share-label')
+      .map((cell) => Number.parseFloat(cell.textContent ?? ''));
+    expect(shares).toHaveLength(7);
+    expect(Math.round(shares.reduce((sum, share) => sum + share * 10, 0))).toBe(1000);
+
+    // "at least" in one window, read in whole percent
+    home.emit({
+      type: 'usage.updated',
+      missionId: 'm-running',
+      seq: 12,
+      usage: {
+        current: { percent: 12.4, atLeast: true },
+        weekly: { percent: 5.6, atLeast: false },
+        precision: 'whole',
+        otherMissions: [],
+      },
+    });
+    await waitFor(() =>
+      expect(within(header()).getByTestId('usage-label')).toHaveTextContent(
+        'Usage: current ≥ ~+12% · weekly ~+6%',
+      ),
+    );
+    expect(within(view).getByTestId('usage-notes')).toHaveTextContent(
+      'At least: a part could not be measured.',
+    );
+    expect(within(view).getByTestId('usage-notes')).toHaveTextContent(
+      'Approximate: only whole percent could be read.',
+    );
+    expect(document.body).not.toHaveTextContent('$');
+    expect(document.body).not.toHaveTextContent(/tokens/i);
+
+    // a Mission that ended before Usage was measured: no Usage, Shares all the same
+    await router.navigate({ to: '/missions/$id', params: { id: 'm-brief' } });
+    await waitFor(() => expect(header()).toHaveTextContent('research / brief'));
+    expect(within(header()).getByTestId('usage-label')).toHaveTextContent('Usage: not recorded');
+    const briefView = screen.getByTestId('mission-level-view');
+    expect(within(briefView).queryByTestId('usage-notes')).toBeNull();
+    expect(
+      within(within(briefView).getByTestId('slots-table'))
+        .getAllByTestId('share-label')
+        .map((cell) => cell.textContent),
+    ).toEqual(['75.0%', '25.0%', '0.0%']);
+    expect(document.body).not.toHaveTextContent('$');
+
+    // the Usage of a Completed Mission still changes: its last reading comes after its end
+    await router.navigate({ to: '/missions/$id', params: { id: 'm-completed' } });
+    await waitFor(() => expect(header()).toHaveTextContent('Completed'));
+    home.emit({
+      type: 'usage.updated',
+      missionId: 'm-completed',
+      seq: 31,
+      usage: {
+        current: { percent: 10.1, atLeast: false },
+        weekly: { percent: 5, atLeast: false },
+        precision: 'fine',
+        otherMissions: [],
+      },
+    });
+    await waitFor(() =>
+      expect(within(header()).getByTestId('usage-label')).toHaveTextContent(
+        'Usage: current +10.1% · weekly +5.0%',
+      ),
+    );
   });
 
   it('shows the Workspace per kind in the header and the Completed view', async () => {
@@ -479,5 +571,109 @@ describe('Mission page', () => {
     expect(
       within(screen.getByTestId('side-slot-view')).queryByRole('button', { name: 'Run again' }),
     ).toBeNull();
+  });
+
+  it("answers a Side Slot's question in its view while the Mission runs, without the Question tab", async () => {
+    const home = useFakeHome();
+    home.seedMissions(sideQuestionDetail());
+    const user = userEvent.setup();
+    renderApp('/missions/m-running', home.live);
+    await screen.findByTestId('mission-page');
+    const plate = screen.getByRole('button', { name: 'Side Slot docs of analyst' });
+    expect(plate).toHaveAttribute('data-waiting', 'true');
+    expect(screen.queryByTestId('tab-question')).toBeNull();
+    expect(screen.getByTestId('tab-main')).toHaveTextContent('implementer');
+    expect(screen.getByTestId('core-state')).toHaveTextContent('Running');
+    expect(screen.getByText('Running · a Side Slot waits for you')).toBeInTheDocument();
+
+    await user.click(plate);
+    const view = screen.getByTestId('side-slot-view');
+    expect(within(view).getByText('Slot Question to the Pilot of analyst')).toBeInTheDocument();
+    expect(within(view).getByText('What was missing?')).toBeInTheDocument();
+    expect(within(view).getByText('The build steps.')).toBeInTheDocument();
+    // A running Side Slot cannot be switched.
+    expect(within(view).queryByRole('switch')).toBeNull();
+    const form = within(view).getByTestId('side-slot-question');
+    await user.click(within(form).getByLabelText(/Write them/));
+    await user.click(within(form).getByRole('button', { name: 'Answer' }));
+    await waitFor(() =>
+      expect(home.requestsTo('POST', '/api/missions/m-running/answer')).toHaveLength(1),
+    );
+    expect(home.requestsTo('POST', '/api/missions/m-running/answer')[0]!.body).toEqual({
+      questionId: 'sq-1',
+      answers: { 'Write the proposed additions to the notes?': 'Write them' },
+    });
+    await waitFor(() => expect(within(view).queryByTestId('side-slot-question')).toBeNull());
+    expect(screen.getByTestId('tab-main')).toHaveTextContent('docs');
+    expect(plate).not.toHaveAttribute('data-waiting');
+    expect(screen.queryByText('Running · a Side Slot waits for you')).toBeNull();
+  });
+
+  it('switches a Side Slot that has not started off and on, shows it skipped and runs it again', async () => {
+    const home = useFakeHome();
+    const detail = runningDetail();
+    detail.assembly.slots[5] = {
+      ...detail.assembly.slots[5]!,
+      sideSlots: [{ name: 'docs', unit: 'analyst' }],
+    };
+    home.seedMissions(detail);
+    const user = userEvent.setup();
+    renderApp('/missions/m-running', home.live);
+    await screen.findByTestId('mission-page');
+    const plate = screen.getByRole('button', { name: 'Side Slot docs of pr-reviewer' });
+    expect(plate).not.toHaveAttribute('data-status');
+    await user.click(plate);
+    const view = screen.getByTestId('side-slot-view');
+    expect(within(view).getByTestId('side-slot-status')).toHaveTextContent('Not started');
+    const toggle = within(view).getByRole('switch', { name: 'Run docs in this Mission' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
+    const switches = home.requestsTo('PUT', '/api/missions/m-running/side-slots/docs/switch');
+    expect(switches.map((r) => r.body)).toEqual([{ on: false }]);
+    expect(view).toHaveTextContent('Off for this Mission');
+
+    home.refuseNextAction = { reason: 'side_slot_running', message: 'The Side Slot runs' };
+    await user.click(toggle);
+    expect(
+      await screen.findByText('Could not switch on docs: The Side Slot runs'),
+    ).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    home.emit({
+      type: 'side_slot.ended',
+      missionId: 'm-running',
+      seq: home.nextSeq('m-running'),
+      slot: 'docs',
+      parent: 'pr-reviewer',
+      attempt: 0,
+      status: 'skipped',
+      note: 'Switched off by the Commander',
+    });
+    await waitFor(() => expect(plate).toHaveAttribute('data-status', 'skipped'));
+    expect(within(view).getByTestId('side-slot-status')).toHaveTextContent('Skipped');
+    expect(within(view).getByTestId('side-slot-note')).toHaveTextContent(
+      'Switched off by the Commander',
+    );
+    await user.click(within(view).getByRole('button', { name: 'Run again' }));
+    // Run again of a switched-off Side Slot switches it on.
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
+    expect(home.requestsTo('POST', '/api/missions/m-running/side-slots/docs/run')).toHaveLength(1);
+  });
+
+  it('offers no switch for a Mission recovered after a restart', async () => {
+    const home = useFakeHome();
+    const detail = interruptedDetail();
+    detail.assembly.slots[5] = {
+      ...detail.assembly.slots[5]!,
+      sideSlots: [{ name: 'docs', unit: 'analyst' }],
+    };
+    home.seedMissions(detail);
+    const user = userEvent.setup();
+    renderApp('/missions/m-interrupted', home.live);
+    await screen.findByTestId('mission-page');
+    await user.click(screen.getByRole('button', { name: 'Side Slot docs of pr-reviewer' }));
+    const view = screen.getByTestId('side-slot-view');
+    expect(within(view).queryByRole('switch')).toBeNull();
   });
 });

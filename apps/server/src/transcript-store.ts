@@ -70,9 +70,19 @@ export class TranscriptStore {
         return;
       }
       case 'side_slot.ended':
+        // A Side Slot that ends without a run of its own (switched off) has no section to end.
+        if (!this.hasSection(event.missionId, event.slot)) return;
         return this.append(event, {
           kind: 'note',
           text: sideSlotEndedNote(event.status, event.note),
+        });
+      case 'slot_question.asked':
+        return this.append(event, { kind: 'slot_question', asked: event.asked, text: event.text });
+      case 'slot_question.answered':
+        return this.append(event, {
+          kind: 'slot_answer',
+          asked: event.asked,
+          answer: event.answer,
         });
       case 'side_slots.left_out':
         return this.append(event, { kind: 'note', text: SIDE_SLOTS_LEFT_OUT_NOTE });
@@ -162,6 +172,11 @@ export class TranscriptStore {
     if (!sections) return undefined;
     const slot = 'slot' in event ? event.slot : undefined;
     return sections.findLast((s) => s.execution.slot === slot) ?? sections.at(-1);
+  }
+
+  /** True when the Slot or Side Slot has a section in the Mission's transcript. */
+  private hasSection(missionId: string, slot: string): boolean {
+    return (this.missions.get(missionId)?.sections ?? []).some((s) => s.execution.slot === slot);
   }
 
   private entry(event: MissionEvent, body: EntryBody): TranscriptEntry {

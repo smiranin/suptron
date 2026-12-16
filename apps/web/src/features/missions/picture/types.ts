@@ -1,4 +1,4 @@
-import type { Cost, MissionState, SideSlotStatus, UnitShip } from '@suptron/runtime/browser';
+import type { MissionState, SideSlotStatus, UnitShip } from '@suptron/runtime/browser';
 import type { PanelSelection, SlotVisualState } from '../model/types';
 
 /** A reference to an element in the words of the Mission. The first four are what the page can select. */
@@ -23,8 +23,8 @@ export interface CorePiece {
   kind: 'core';
   ref: { kind: 'mission' };
   state: MissionState;
-  /** The Core's own spend, not the Mission total. */
-  cost: Cost;
+  /** The Core's part of the Mission's work, in percent; absent when the Mission has no Shares. */
+  share?: number;
   atWork: boolean;
   /** ISO time; present only in Waiting for usage. */
   usageResetsAt?: string;
@@ -49,7 +49,8 @@ export interface SlotPiece {
    * Slot that targets it and has at least one round in its current count. Empty when none.
    */
   returnedFrom: readonly string[];
-  cost: Cost;
+  /** The Slot's part of the Mission's work, in percent; absent when the Mission has no Shares. */
+  share?: number;
   /** In the Slot's order of the Assembly. */
   subPilots: readonly SubPilotPiece[];
   /** In the Slot's order of the Assembly. */
@@ -72,6 +73,8 @@ export interface SideSlotPiece {
   unit: string;
   /** `idle` until the Side Slot was started for the first time. */
   status: 'idle' | SideSlotStatus;
+  /** Present while the Side Slot waits for the Commander's answer. */
+  marker?: 'waiting';
 }
 
 export interface LoopPiece {

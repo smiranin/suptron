@@ -8,8 +8,11 @@ export {
   SLOT_END_PROMPT,
   systemText,
   toolRefusal,
+  USAGE_CALL_MISSING_REASON,
+  USAGE_TIMED_OUT_REASON,
   type ClaudeEngineOptions,
 } from './claude-engine.js';
+export { NO_WINDOWS_IN_ANSWER_REASON, accountUsageOf } from './account-usage.js';
 export { ACTIVITY_INTERVAL_MS, ActivityThrottle } from './activity.js';
 export { costOfResult, sdkMessageToEvents, stringifyToolResult } from './events.js';
 export { SessionCostLedger } from './session-costs.js';

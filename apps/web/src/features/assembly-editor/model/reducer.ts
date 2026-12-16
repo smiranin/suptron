@@ -72,17 +72,17 @@ function without<T extends object, K extends keyof T>(value: T, key: K): Omit<T,
   return copy;
 }
 
+/** What a rename or a removal does to one reference to a Slot: its new name, or null to drop it. */
+type Retarget = (name: string) => string | null;
+
 /**
- * Rewrites the Slot Outputs a Slot or a Side Slot reads with `rewrite`; a context left empty is
+ * Rewrites the Slot Outputs a Slot or a Side Slot reads with `retarget`; a context left empty is
  * dropped from the file.
  */
-function withSlotOutputs<T extends Pick<SlotFile, 'context'>>(
-  holder: T,
-  rewrite: (names: string[]) => string[],
-): T {
+function withSlotOutputs<T extends Pick<SlotFile, 'context'>>(holder: T, retarget: Retarget): T {
   const current = holder.context?.slotOutputs;
   if (!current) return holder;
-  const slotOutputs = rewrite(current);
+  const slotOutputs = current.flatMap((name) => retarget(name) ?? []);
   const context = compact({
     ...holder.context,
     slotOutputs: slotOutputs.length > 0 ? slotOutputs : undefined,
@@ -93,17 +93,35 @@ function withSlotOutputs<T extends Pick<SlotFile, 'context'>>(
     : (without(holder, 'context') as T);
 }
 
-/** Applies `rewrite` to the Slot Outputs read by a Slot and by each of its Side Slots. */
-function rewriteSlotOutputs(slot: SlotFile, rewrite: (names: string[]) => string[]): SlotFile {
-  const next = withSlotOutputs(slot, rewrite);
+/** Rewrites the Slots a Side Slot's Slot Questions name; a list left empty is dropped. */
+function withSlotQuestions(side: SideSlotFile, retarget: Retarget): SideSlotFile {
+  if (!side.slotQuestions) return side;
+  const slotQuestions = side.slotQuestions.flatMap((question) => {
+    const slot = retarget(question.slot);
+    return slot === null ? [] : [{ ...question, slot }];
+  });
+  return slotQuestions.length > 0 ? { ...side, slotQuestions } : without(side, 'slotQuestions');
+}
+
+/**
+ * Applies `retarget` to the Slot Outputs read by a Slot and by each of its Side Slots, and to
+ * the Slots its Side Slots' Slot Questions name.
+ */
+function rewriteReferences(slot: SlotFile, retarget: Retarget): SlotFile {
+  const next = withSlotOutputs(slot, retarget);
   if (!next.sideSlots) return next;
-  return { ...next, sideSlots: next.sideSlots.map((side) => withSlotOutputs(side, rewrite)) };
+  return {
+    ...next,
+    sideSlots: next.sideSlots.map((side) =>
+      withSlotQuestions(withSlotOutputs(side, retarget), retarget),
+    ),
+  };
 }
 
 function stripReferences(slots: SlotFile[], name: string): SlotFile[] {
   return slots.map((slot) => {
     const next = slot.loop?.target === name ? without(slot, 'loop') : slot;
-    return rewriteSlotOutputs(next, (names) => names.filter((n) => n !== name));
+    return rewriteReferences(next, (n) => (n === name ? null : n));
   });
 }
 
@@ -111,7 +129,7 @@ function renameReferences(slots: SlotFile[], name: string, newName: string): Slo
   return slots.map((slot) => {
     const next =
       slot.loop?.target === name ? { ...slot, loop: { ...slot.loop, target: newName } } : slot;
-    return rewriteSlotOutputs(next, (names) => names.map((n) => (n === name ? newName : n)));
+    return rewriteReferences(next, (n) => (n === name ? newName : n));
   });
 }
 

@@ -4,6 +4,7 @@ import type { CheckResult } from './check.js';
 import type { Cost } from './cost.js';
 import type { PullRequestRef } from './host.js';
 import type { Question, TranscriptSection } from './transcript.js';
+import type { MissionUsage } from './usage.js';
 import type { WorkspaceSummary } from '../workspace/kinds.js';
 
 export type MissionState =
@@ -96,10 +97,14 @@ export interface MissionSummary {
   workspace: WorkspaceSummary;
   startedAt: string;
   cost: Cost & { estimated: true };
+  /** What the account's Usage Windows were filled by while the Mission worked; absent when never measured. */
+  usage?: MissionUsage;
   pr?: PullRequestRef;
   note?: 'interrupted';
   /** When the usage limit resets; present only in Waiting for usage. */
   usageResetsAt?: string;
+  /** The Side Slots whose question waits for the Commander's answer; absent when none. */
+  sideSlotsAsking?: string[];
 }
 
 /** What the Pilot did with one Sub-pilot in the Slot's last Attempt; `returns` counts error-free ones. */
@@ -128,13 +133,20 @@ export interface SlotRecord {
   subPilots?: SubPilotActivity[];
 }
 
-/** `waiting`: in its Slot's chain, its turn has not come; `interrupted`: by a Stop or a restart. */
-export type SideSlotStatus = 'waiting' | 'running' | 'done' | 'failed' | 'interrupted';
+/**
+ * `waiting`: in its Slot's chain, its turn has not come; `interrupted`: by a Stop or a restart;
+ * `skipped`: its turn came and it did not start, switched off or without an answer to a Slot
+ * Question. A run that asks Slot Questions or waits for the Commander's answer is `running`.
+ */
+export type SideSlotStatus = 'waiting' | 'running' | 'done' | 'failed' | 'interrupted' | 'skipped';
+
+/** How a run of a Side Slot ended. */
+export type SideSlotEnding = Extract<SideSlotStatus, 'done' | 'failed' | 'interrupted' | 'skipped'>;
 
 /**
  * A Side Slot that joined its Slot's chain at least once: where it stands, how often it ran, what
- * it cost, and as its note what its Pilot handed over or why it failed or was interrupted (absent
- * while it waits or runs).
+ * it cost, and as its note what its Pilot handed over or why it failed, was interrupted or was
+ * skipped (absent while it waits or runs).
  */
 export interface SideSlotRecord {
   name: string;
@@ -150,19 +162,49 @@ export interface SideSlotRecord {
 export const SIDE_SLOTS_LEFT_OUT_NOTE =
   'The Side Slots of this Slot were not started again: those of an earlier time still run.';
 
-const SIDE_SLOT_ENDINGS: Record<'done' | 'failed' | 'interrupted', string> = {
+const SIDE_SLOT_ENDINGS: Record<SideSlotEnding, string> = {
   done: 'The Side Slot is done.',
   failed: 'The Side Slot failed.',
   interrupted: 'The Side Slot was interrupted.',
+  skipped: 'The Side Slot was skipped.',
 };
 
 /** The transcript line that ends a Side Slot's run; the server's store and the web reducer both write it. */
-export function sideSlotEndedNote(
-  status: 'done' | 'failed' | 'interrupted',
-  note?: string,
-): string {
+export function sideSlotEndedNote(status: SideSlotEnding, note?: string): string {
   const head = SIDE_SLOT_ENDINGS[status];
   return status === 'done' || note === undefined ? head : `${head} ${note}`;
+}
+
+/** The note of a Side Slot that was switched off when its turn came. */
+export const SWITCHED_OFF_BY_COMMANDER = 'Switched off by the Commander';
+
+/** The note of a Side Slot skipped because a Slot Question to `askedSlot` got no answer. */
+export function noAnswerNote(askedSlot: string, reason: string): string {
+  return `No answer from the Pilot of "${askedSlot}": ${reason}`;
+}
+
+/**
+ * The part plain code adds to the Core's report: how each of `names` ended, for the Side Slots
+ * that had not ended when the report was written. Empty when `names` is.
+ */
+export function sideSlotsAddendum(
+  records: readonly SideSlotRecord[],
+  names: readonly string[],
+): string {
+  const lines = names.flatMap((name) => {
+    const record = records.find((r) => r.name === name);
+    if (!record) return [];
+    // A Pilot's Handover is the Core's to sum up; only the reason of another ending is listed.
+    const note = record.status === 'done' ? undefined : record.note;
+    const head = `- **${name}** (after "${record.parent}"): ${record.status}`;
+    return [note === undefined ? head : `${head}. ${firstLine(note)}`];
+  });
+  return lines.length === 0 ? '' : `## Side Slots after the report\n\n${lines.join('\n')}`;
+}
+
+/** The first line of a note, enough for a list; a Handover that failed can be long. */
+function firstLine(text: string): string {
+  return text.trim().split('\n')[0]!.trim();
 }
 
 export interface PendingQuestion {
@@ -198,6 +240,10 @@ export interface MissionDetail {
   slots: SlotRecord[];
   /** The Side Slots started so far, in Assembly order. */
   sideSlots: SideSlotRecord[];
+  /** The question each asking Side Slot shows now; its `slot` is the Side Slot. */
+  sideQuestions: PendingQuestion[];
+  /** The Side Slots the Commander switched off for this Mission, in Assembly order. */
+  sideSlotsOff: string[];
   transcript: TranscriptSection[];
   /** True for Missions recovered from the ledger after a restart, resumed or not. */
   transcriptLost: boolean;

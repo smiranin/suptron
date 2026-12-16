@@ -7,16 +7,28 @@ import {
   type Capability,
   type ContextSource,
 } from '../workspace/kinds.js';
-import type { AssemblyFile, Check, Issue, SlotFile, SubPilotFile, UnitFile } from './schemas.js';
+import type {
+  AssemblyFile,
+  Check,
+  Issue,
+  SideSlotFile,
+  SlotFile,
+  SubPilotFile,
+  UnitFile,
+} from './schemas.js';
 import { sideSlotName } from './slot-names.js';
+import { defaultMemoryMode } from './snapshot.js';
 
 export interface ValidationResult {
   errors: Issue[];
   warnings: Issue[];
 }
 
-/** What the validator needs of a Unit: its name and the Done Condition a Slot inherits (FR-8). */
-export type ValidationUnit = Pick<UnitFile, 'name' | 'doneCondition'>;
+/**
+ * What the validator needs of a Unit: its name, the Done Condition a Slot inherits (FR-8) and its
+ * flag, which decides the Memory Mode a Slot without one gets.
+ */
+export type ValidationUnit = Pick<UnitFile, 'name' | 'doneCondition' | 'mayAskCommander'>;
 
 const CONTEXT_SOURCE_LABELS: Record<ContextSource, string> = {
   taskDocuments: 'the Task documents',
@@ -234,6 +246,7 @@ function attachedWorkIssues(
         }
       }
       issues.push(
+        ...slotQuestionIssues(slots, index, side, path, unitsByName),
         ...subPilotIssues(slot.name, side.subPilots ?? [], `${path}.subPilots`, unitsByName),
       );
       if (capabilities) {
@@ -242,6 +255,69 @@ function attachedWorkIssues(
         );
       }
     });
+  });
+  return issues;
+}
+
+/**
+ * The Slot Questions of one Side Slot of `slots[parentIndex]` that can never be answered: one
+ * that names no Slot of the ordered list, a later Slot or a Slot without a kept session, and one
+ * without text.
+ */
+function slotQuestionIssues(
+  slots: readonly SlotFile[],
+  parentIndex: number,
+  side: SideSlotFile,
+  path: string,
+  unitsByName: ReadonlyMap<string, ValidationUnit>,
+): Issue[] {
+  const parent = slots[parentIndex]!.name;
+  const name = sideSlotName(side);
+  const issues: Issue[] = [];
+  (side.slotQuestions ?? []).forEach((question, index) => {
+    const at = `${path}.slotQuestions[${index}]`;
+    const targetIndex = slots.findIndex((slot) => slot.name === question.slot);
+    const target = slots[targetIndex];
+    if (!target) {
+      issues.push({
+        code: 'slot_question_missing_slot',
+        message:
+          question.slot.trim() === ''
+            ? `A Slot Question of Side Slot "${name}" names no Slot`
+            : `A Slot Question of Side Slot "${name}" names "${question.slot}", which is no Slot of the ordered list`,
+        slotName: parent,
+        path: `${at}.slot`,
+      });
+    } else if (targetIndex > parentIndex) {
+      issues.push({
+        code: 'slot_question_not_earlier',
+        message: `A Slot Question of Side Slot "${name}" names "${question.slot}", which comes after its Slot "${parent}"`,
+        slotName: parent,
+        path: `${at}.slot`,
+      });
+    } else {
+      const unit = unitsByName.get(target.unit);
+      // An unknown Unit is reported on its own; its Memory Mode cannot be told.
+      const memoryMode =
+        unit &&
+        (target.memoryMode ?? defaultMemoryMode(target.mayAskCommander ?? unit.mayAskCommander));
+      if (memoryMode === 'fresh') {
+        issues.push({
+          code: 'slot_question_fresh_slot',
+          message: `A Slot Question of Side Slot "${name}" names "${question.slot}", whose Memory Mode is fresh: it keeps no session to answer in`,
+          slotName: parent,
+          path: `${at}.slot`,
+        });
+      }
+    }
+    if (question.text.trim() === '') {
+      issues.push({
+        code: 'slot_question_empty',
+        message: `A Slot Question of Side Slot "${name}" has no text`,
+        slotName: parent,
+        path: `${at}.text`,
+      });
+    }
   });
   return issues;
 }

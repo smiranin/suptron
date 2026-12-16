@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { missionsApi, WorkspaceBusyError } from '../../api/missions';
-import { CAUSE_LABELS, formatResetTime } from '../../features/missions/model';
+import { CAUSE_LABELS, formatResetTime, type PanelSelection } from '../../features/missions/model';
 import { PanelLink } from './PanelLink';
 import type { Signal } from './signal';
 
@@ -39,16 +39,16 @@ function Card({ tone, icon, children }: { tone: Tone; icon: ReactNode; children:
   );
 }
 
-/** A card that is as a whole the link to the panel of its Slot, where the Commander acts. */
+/** A card that is as a whole the link to the panel of its Slot or Side Slot, where the Commander acts. */
 function SlotCard({
   missionId,
-  slot,
+  selection,
   tone,
   icon,
   text,
 }: {
   missionId: string;
-  slot: string;
+  selection: PanelSelection;
   tone: Tone;
   icon: ReactNode;
   text: string;
@@ -56,7 +56,7 @@ function SlotCard({
   return (
     <PanelLink
       missionId={missionId}
-      selection={{ kind: 'slot', name: slot }}
+      selection={selection}
       className={cn(
         'text-foreground flex items-center gap-3 rounded-xl border px-4 py-3 text-sm font-medium no-underline',
         TONE_CLASSES[tone],
@@ -97,7 +97,7 @@ function ResumeButton({ missionId }: { missionId: string }) {
 
 /**
  * What happened and where, under the header: a Human Checkpoint and Needs Attention lead to the
- * panel of their Slot; Stopped offers Resume; Waiting for usage says when the Mission goes on; a
+ * panel of their Slot, a Side Slot's question to the panel of the Side Slot; Stopped offers Resume; Waiting for usage says when the Mission goes on; a
  * Completed Mission shows its result. Nothing while the Mission simply runs.
  */
 export function SignalCard({ missionId, signal }: { missionId: string; signal: Signal | null }) {
@@ -107,17 +107,27 @@ export function SignalCard({ missionId, signal }: { missionId: string; signal: S
       return (
         <SlotCard
           missionId={missionId}
-          slot={signal.slot}
+          selection={{ kind: 'slot', name: signal.slot }}
           tone="warning"
           icon={<MessageCircleQuestion aria-hidden="true" className="text-warning size-5" />}
           text={`${signal.slot} waits for your answer`}
+        />
+      );
+    case 'sideQuestion':
+      return (
+        <SlotCard
+          missionId={missionId}
+          selection={{ kind: 'sideSlot', name: signal.sideSlot }}
+          tone="warning"
+          icon={<MessageCircleQuestion aria-hidden="true" className="text-warning size-5" />}
+          text={`Side Slot ${signal.sideSlot} waits for your answer`}
         />
       );
     case 'attention':
       return (
         <SlotCard
           missionId={missionId}
-          slot={signal.slot}
+          selection={{ kind: 'slot', name: signal.slot }}
           tone="destructive"
           icon={<AlertTriangle aria-hidden="true" className="text-destructive size-5" />}
           text={`Needs attention: ${CAUSE_LABELS[signal.cause]} on ${signal.slot}`}

@@ -47,8 +47,12 @@ The result a Slot leaves behind (text or markdown) that later Slots receive only
 _Avoid_: Step output, artifact, handoff, result, Node Output (former name)
 
 **Side Slot**:
-A Unit placed beside a Slot, outside the ordered list: work that starts each time that Slot is done and that the Mission's course never depends on. It has no Done Condition and cannot loop, be an Exit Point or ask the Commander: it is done when its Pilot hands over `done`, and when it fails only its own status says so.
+A Unit placed beside a Slot, outside the ordered list: work that starts each time that Slot is done and that the Mission's course never depends on. It has no Done Condition and cannot loop or be an Exit Point: it is done when its Pilot hands over `done`, and when it fails only its own status says so. It may carry Slot Questions and the "may ask the Commander" flag, and the Commander can switch it off for one Mission before it starts.
 _Avoid_: Nested slot, sub-slot, hook, side effect, Debrief
+
+**Slot Question**:
+A question written in the configuration of a Side Slot and put to the Pilot of a named Slot, in that Slot's own session, right before the Side Slot starts. Plain code asks it; the answer is given to the Side Slot, and a Side Slot that gets no answer does not start.
+_Avoid_: Debrief, Inquiry, info request, interview
 
 **Handover**:
 The block every Pilot ends its Slot Output with: what it produced, what is done, what is open, and a Status line (`done`, `open` or `failed`). The system tells every Pilot how to write it; no Unit does. Plain code reads the Status: `done` is trusted and the Done Condition runs; anything else, a missing Status line included, is the Core's to decide by a Resolution.
@@ -135,7 +139,7 @@ The view of the Missions of one Base that the Commander opens from another devic
 _Avoid_: Client, Mobile app, Dashboard, Remote control
 
 **Human Checkpoint**:
-The moment a Pilot asks the Commander a question and the Mission waits for the answer. Only Slots flagged "may ask the Commander" can do this; by default only the analyst Unit is flagged. The set of flagged Slots is the Mission's level of autonomy.
+The moment a Pilot asks the Commander a question and waits for the answer. Only Slots and Side Slots flagged "may ask the Commander" can do this; by default only the analyst Unit is flagged. When a Slot asks, the Mission waits; when a Side Slot asks, only that Side Slot and the Side Slots listed after it wait. The set of flagged Slots is the Mission's level of autonomy.
 _Avoid_: Approval gate, pause point, manual step, autonomy level
 
 **Mission**:
@@ -165,6 +169,18 @@ _Avoid_: Restart, continue, rerun
 **Waiting for usage**:
 The state of a Mission whose Engine refused a call by the usage limit and said when the limit resets. Nothing runs; at the reset the Mission goes on by itself with the same Attempt in the same session, or with the same Core call. The wait costs neither an Attempt nor a Resolution, the Workspace stays busy, and Stop works. A refusal without a reset time is an Engine error.
 _Avoid_: Rate limited, paused, throttled
+
+**Usage Window**:
+A span of time over which the Engine's account may spend a limited amount of work, after which the amount starts again from nothing. There are two: the current one, a few hours long, and the weekly one. A Usage Window belongs to the account, not to a Mission: everything done on the account fills it.
+_Avoid_: Quota, rate limit, session (for the current window)
+
+**Usage**:
+The part of a Usage Window that was filled while a Mission was working, in percent of that window; a Mission has one for each Usage Window. It is measured on the account, so it holds whatever else the account did in that time. Time in which the Mission does not work (Stopped, Waiting for usage, waiting for the Commander with nothing running) adds nothing to it.
+_Avoid_: Cost, price, spend
+
+**Share**:
+The part of a Mission's work that one Slot, one Side Slot or the Core did, in percent of that Mission. The Shares of one Mission add up to a hundred.
+_Avoid_: Slot cost, Slot usage
 
 **Completed**:
 The state of a Mission that left its Assembly through an Exit Point: a Slot flagged as an Exit Point is done and its Exit Condition holds, both checked by the Core against the Slot's Checks, and every Side Slot that was started has ended, whatever its outcome. What Completed means is therefore defined entirely by the Slots' Conditions; the Core never declares a Mission Completed on its own. In the primary software scenario: the last Slot is done, meaning no open Pull Request comments and CI passed.

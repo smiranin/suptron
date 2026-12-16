@@ -80,6 +80,10 @@ export type TranscriptEntry = { id: string; at: string } & (
   | { kind: 'answer'; questionId: string; answers: Answers }
   | { kind: 'note'; text: string }
   | { kind: 'error'; message: string }
+  /** A Slot Question put to the Pilot of `asked` for a Side Slot. */
+  | { kind: 'slot_question'; asked: string; text: string }
+  /** The answer of the Pilot of `asked` to a Slot Question. */
+  | { kind: 'slot_answer'; asked: string; answer: string }
 );
 
 export interface TranscriptSection {

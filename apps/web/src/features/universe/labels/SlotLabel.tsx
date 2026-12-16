@@ -1,5 +1,5 @@
 import { AlertTriangle, MessageCircleQuestion } from 'lucide-react';
-import { CostLabel } from '../../../components/cost-label';
+import { ShareLabel } from '../../../components/share-label';
 import type { SlotVisualState } from '../../missions/model/types';
 import type { SlotPiece } from '../../missions/picture';
 import { WORLD, type LabelDetail } from '../world/world';
@@ -12,7 +12,7 @@ const STATE_COLOR: Record<SlotVisualState, string> = {
   failed: WORLD.labels.failed,
 };
 
-/** A Slot's label: name and state from far away; Unit, Attempt, skipped rounds and cost close up. */
+/** A Slot's label: name and state from far away; Unit, Attempt, skipped rounds and Share close up. */
 export function SlotLabel({ slot, detail }: { slot: SlotPiece; detail: LabelDetail }) {
   return (
     <span className="flex flex-col gap-0.5" data-state={slot.state}>
@@ -39,7 +39,7 @@ export function SlotLabel({ slot, detail }: { slot: SlotPiece; detail: LabelDeta
           {slot.unit !== slot.name && <span>{slot.unit}</span>}
           {slot.attempts > 1 && <span>Attempt {slot.attempts}</span>}
           {slot.skipped > 0 && <span>Skipped {slot.skipped}×</span>}
-          <CostLabel cost={slot.cost} />
+          <ShareLabel share={slot.share} />
         </span>
       )}
     </span>

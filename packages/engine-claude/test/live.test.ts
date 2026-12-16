@@ -202,11 +202,117 @@ describe.skipIf(process.env.SUPTRON_LIVE !== '1')('ClaudeEngine (live)', () => {
     expect(second.sessionId).toBe(first.sessionId);
   }, 300_000);
 
+  it('answers in a kept session while another session of the Mission is open', async () => {
+    const engine = new ClaudeEngine();
+    const spec = {
+      role: 'pilot' as const,
+      model: 'sonnet',
+      systemPrompt: { rules: 'Be brief.', instructions: 'Do exactly what the user asks.' },
+      cwd: dir,
+      additionalDirectories: [],
+      allowQuestions: false,
+      guard: {
+        cwd: dir,
+        writeRoots: [dir],
+        protectedBranch: null,
+        taskPath: join(dir, 'task'),
+        taskDocuments: [],
+        configHome: join(dir, 'home'),
+        missionFolder: join(dir, 'home', 'missions', 'm1'),
+        outerFolders: [],
+      },
+    };
+    /** Runs one turn to its end and returns its events. */
+    const turn = async (label: string, prompt: string, resumeSessionId?: string) => {
+      const handle = engine.createAgent({
+        ...spec,
+        label,
+        ...(resumeSessionId !== undefined && { resumeSessionId }),
+      });
+      handle.send(prompt);
+      const events: AgentEvent[] = [];
+      for await (const event of handle.events()) events.push(event);
+      return events;
+    };
+    const resultOf = (events: AgentEvent[]) => {
+      const result = events.find((e) => e.type === 'result');
+      if (result?.type !== 'result') throw new Error(`no result: ${JSON.stringify(events)}`);
+      return result;
+    };
+
+    const first = resultOf(
+      await turn('worker', 'Create a file named kept.txt containing "otter". Reply with OK.'),
+    );
+    // A second session stays open on a long tool call while the kept one answers.
+    const open = turn('side', 'Run the shell command `sleep 25`, then reply with DONE.');
+    const answer = resultOf(
+      await turn(
+        'worker',
+        'The work is over. Answer only, change nothing: which word did you write into which file? Reply in one sentence.',
+        first.sessionId,
+      ),
+    );
+    expect(answer.output.toLowerCase()).toContain('otter');
+    expect(answer.sessionId).toBe(first.sessionId);
+    expect(resultOf(await open).output.toUpperCase()).toContain('DONE');
+
+    const third = resultOf(
+      await turn(
+        'worker',
+        'Name the file you created and the question I asked you after that, in one sentence.',
+        answer.sessionId,
+      ),
+    );
+    expect(third.output.toLowerCase()).toContain('kept.txt');
+    expect(third.output.toLowerCase()).toMatch(/word|which/);
+    // Each turn is charged on its own: a running total would exceed the two before it.
+    expect(answer.cost.usd).toBeGreaterThan(0);
+    expect(third.cost.usd).toBeLessThan(first.cost.usd + answer.cost.usd);
+  }, 600_000);
+
+  it('reports a session that does not exist as lost, without a result', async () => {
+    const handle = new ClaudeEngine().createAgent({
+      role: 'pilot',
+      label: 'gone',
+      model: 'sonnet',
+      systemPrompt: { rules: 'Be brief.', instructions: 'Do exactly what the user asks.' },
+      cwd: dir,
+      additionalDirectories: [],
+      allowQuestions: false,
+      resumeSessionId: '00000000-0000-4000-8000-000000000000',
+      guard: {
+        cwd: dir,
+        writeRoots: [dir],
+        protectedBranch: null,
+        taskPath: join(dir, 'task'),
+        taskDocuments: [],
+        configHome: join(dir, 'home'),
+        missionFolder: join(dir, 'home', 'missions', 'm1'),
+        outerFolders: [],
+      },
+    });
+    handle.send('Reply with OK.');
+    const events: AgentEvent[] = [];
+    for await (const event of handle.events()) events.push(event);
+    expect(events.some((e) => e.type === 'error' && e.sessionLost === true)).toBe(true);
+    expect(events.some((e) => e.type === 'result')).toBe(false);
+  }, 300_000);
+
   it('reports health and models', async () => {
     const engine = new ClaudeEngine();
     expect(await engine.healthCheck()).toEqual({ ok: true });
     expect((await engine.listModels()).length).toBeGreaterThan(0);
   }, 120_000);
+
+  it('reads the Usage Windows of the account', async () => {
+    const usage = await new ClaudeEngine().readAccountUsage();
+    expect(['windows', 'no_windows', 'unknown']).toContain(usage.kind);
+    expect(Number.isNaN(Date.parse(usage.readAt))).toBe(false);
+    if (usage.kind === 'windows') {
+      expect(typeof usage.current.percent).toBe('number');
+      expect(typeof usage.weekly.percent).toBe('number');
+    }
+  }, 60_000);
 
   it('runs a Sub-pilot that the Laws hold and that can neither call an agent nor ask', async () => {
     const engine = new ClaudeEngine();

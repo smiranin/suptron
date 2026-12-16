@@ -114,7 +114,13 @@ function plainSideSlot(side: SideSlotFile): Plain {
   put(out, 'model', side.model);
   put(out, 'rules', side.rules);
   put(out, 'instructions', side.instructions);
+  put(out, 'mayAskCommander', side.mayAskCommander);
   put(out, 'context', plainContext(side.context));
+  put(
+    out,
+    'slotQuestions',
+    nonEmpty(side.slotQuestions)?.map(({ slot, text }) => ({ slot, text })),
+  );
   put(out, 'subPilots', nonEmpty(side.subPilots)?.map(plainSubPilot));
   return out;
 }

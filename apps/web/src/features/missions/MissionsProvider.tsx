@@ -1,4 +1,4 @@
-import type { MissionSummary } from '@suptron/runtime/browser';
+import type { AccountUsage, MissionSummary } from '@suptron/runtime/browser';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { missionsApi } from '../../api/missions';
 import { createStore, useStore, type Store } from '../../lib/store';
@@ -8,6 +8,7 @@ import {
   applyMissionsListEvent,
   initialMissionsListState,
   replaceMissions,
+  setAccountUsage,
 } from './model/missions-list-reducer';
 import { groupMissions, needsYouCount } from './model/selectors';
 import type { MissionsListState } from './model/types';
@@ -49,6 +50,7 @@ function useLiveMissions(store: Store<MissionsListState>): void {
       {
         onEvent: (event) => store.setState((s) => applyMissionsListEvent(s, event)),
         onResync: () => reload.onResync(),
+        onAccountUsage: (usage) => store.setState((s) => setAccountUsage(s, usage)),
         onStatus: (status: LiveStatus) => {
           store.setState((s) => ({ ...s, connection: status }));
           reload.onStatus(status);
@@ -85,6 +87,27 @@ export function useMissionGroups() {
 
 export function useNeedsYouCount(): number {
   return needsYouCount(useMissionsState());
+}
+
+/**
+ * The state of the account's Usage Windows. Reads the account once when the calling component
+ * mounts; afterwards the list stream keeps it new. Undefined until the first reading.
+ */
+export function useAccountUsage(): AccountUsage | undefined {
+  const { store } = useMissionsContext();
+  useEffect(() => {
+    let cancelled = false;
+    missionsApi
+      .accountUsage()
+      .then((usage) => {
+        if (!cancelled) store.setState((s) => setAccountUsage(s, usage));
+      })
+      .catch((error: unknown) => console.error('[suptron] account usage not read', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [store]);
+  return useStore(store).account;
 }
 
 export function useMissionSummary(id: string | null | undefined): MissionSummary | undefined {

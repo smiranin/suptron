@@ -8,8 +8,10 @@ import {
   unitsOfSlot,
   resolveCore,
   resolveSlot,
+  sideSlotName,
   unitFileSchema,
   validateAssembly,
+  type AccountUsage,
   type AssemblyFile,
   type ExportContents,
   type ImportChoices,
@@ -23,6 +25,7 @@ import {
   type ProfileFile,
   type SideSlotRecord,
   type SlotRecord,
+  type TranscriptEntry,
   type TransferFile,
   type UnitFile,
   type WorkspaceSummary,
@@ -99,6 +102,14 @@ export class FakeHome {
   importResult: ImportSummary | { failure: string } = { added: [], replaced: [] };
   readonly home = '/home/me/.suptron';
   nextMissionId = 1;
+  /** What `GET /api/account-usage` answers with. */
+  account: AccountUsage = {
+    kind: 'windows',
+    current: { percent: 30.1, resetsAt: '2026-12-10T22:10:00.000Z' },
+    weekly: { percent: 13.3, resetsAt: '2026-12-15T15:00:00.000Z' },
+    precision: 'fine',
+    readAt: new Date().toISOString(),
+  };
   /** When set, the next action on a Mission is refused with this `409` body, then it is cleared. */
   refuseNextAction: { reason: string; message: string } | null = null;
 
@@ -362,6 +373,8 @@ export class FakeHome {
       ships: {},
       slots,
       sideSlots: [],
+      sideQuestions: [],
+      sideSlotsOff: [],
       transcript: [],
       transcriptLost: false,
       resumable: false,
@@ -402,6 +415,7 @@ export class FakeHome {
         }
         if (event.state === 'running') delete detail.attention;
       }
+      if (event.type === 'usage.updated') detail.summary.usage = event.usage;
       if (event.type === 'mission.completed') {
         detail.summary.state = 'completed';
         detail.summary.currentSlot = null;
@@ -424,6 +438,14 @@ export class FakeHome {
           ...(event.type === 'side_slot.ended' && event.note !== undefined && { note: event.note }),
         };
         detail.sideSlots = [...detail.sideSlots.filter((s) => s.name !== event.slot), record];
+        if (event.type === 'side_slot.started') {
+          detail.transcript.push({
+            execution: { slot: event.slot, attempt: event.attempt },
+            sideSlotOf: event.parent,
+            entries: [],
+            dropped: 0,
+          });
+        }
       }
       if (event.type === 'mission.stopped') {
         detail.resumable = true;
@@ -457,28 +479,54 @@ export class FakeHome {
         });
       }
       if (event.type === 'question.asked') {
-        detail.pendingQuestion = {
-          id: event.questionId,
-          slot: event.slot,
-          questions: event.questions,
-        };
-        detail.transcript.at(-1)?.entries.push({
-          id: `${event.missionId}:${event.seq}`,
-          at: new Date().toISOString(),
+        const question = { id: event.questionId, slot: event.slot, questions: event.questions };
+        // A Side Slot's question is held by the Side Slot: the Mission does not wait.
+        if (event.sideSlotOf !== undefined) {
+          detail.sideQuestions = [
+            ...detail.sideQuestions.filter((q) => q.slot !== event.slot),
+            question,
+          ];
+          setAsking(detail, event.slot, true);
+        } else {
+          detail.pendingQuestion = question;
+        }
+        appendEntry(detail, event, {
           kind: 'question',
           questionId: event.questionId,
           questions: event.questions,
         });
       }
       if (event.type === 'question.answered') {
-        delete detail.pendingQuestion;
-        detail.transcript.at(-1)?.entries.push({
-          id: `${event.missionId}:${event.seq}`,
-          at: new Date().toISOString(),
+        if (event.sideSlotOf !== undefined) {
+          detail.sideQuestions = detail.sideQuestions.filter((q) => q.id !== event.questionId);
+          setAsking(detail, event.slot, false);
+        } else {
+          delete detail.pendingQuestion;
+        }
+        appendEntry(detail, event, {
           kind: 'answer',
           questionId: event.questionId,
           answers: event.answers,
         });
+      }
+      if (event.type === 'slot_question.asked') {
+        appendEntry(detail, event, { kind: 'slot_question', asked: event.asked, text: event.text });
+      }
+      if (event.type === 'slot_question.answered') {
+        appendEntry(detail, event, {
+          kind: 'slot_answer',
+          asked: event.asked,
+          answer: event.answer,
+        });
+      }
+      if (event.type === 'side_slot.ended') {
+        // An open question of the Side Slot ends with its run.
+        detail.sideQuestions = detail.sideQuestions.filter((q) => q.slot !== event.slot);
+        setAsking(detail, event.slot, false);
+      }
+      if (event.type === 'side_slot.switched') {
+        const off = detail.sideSlotsOff.filter((name) => name !== event.slot);
+        detail.sideSlotsOff = event.on ? off : [...off, event.slot];
       }
     }
     this.live.emit(event);
@@ -498,6 +546,35 @@ export class FakeHome {
     });
     return result;
   }
+}
+
+type EntryBody = TranscriptEntry extends infer E
+  ? E extends { id: string; at: string }
+    ? Omit<E, 'id' | 'at'>
+    : never
+  : never;
+
+/**
+ * Adds a transcript entry to the latest section of the Slot or Side Slot the event names, as the
+ * server's store does; an event of a Slot without a section goes into the last one.
+ */
+function appendEntry(detail: MissionDetail, event: MissionEvent, body: EntryBody): void {
+  const slot = 'slot' in event ? event.slot : undefined;
+  const section =
+    detail.transcript.findLast((s) => s.execution.slot === slot) ?? detail.transcript.at(-1);
+  section?.entries.push({
+    id: `${event.missionId}:${event.seq}`,
+    at: new Date().toISOString(),
+    ...body,
+  } as TranscriptEntry);
+}
+
+/** Adds or removes a Side Slot from the summary's asking list; the list is absent when empty. */
+function setAsking(detail: MissionDetail, sideSlot: string, asking: boolean): void {
+  const others = (detail.summary.sideSlotsAsking ?? []).filter((name) => name !== sideSlot);
+  const next = asking ? [...others, sideSlot] : others;
+  if (next.length > 0) detail.summary.sideSlotsAsking = next;
+  else delete detail.summary.sideSlotsAsking;
 }
 
 function json(body: unknown, status = 200) {
@@ -880,6 +957,7 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
     }),
 
     http.get('/api/start-options', () => json(home.startOptions())),
+    http.get('/api/account-usage', () => json(home.account)),
     http.get('/api/missions', () => json([...home.missions.values()].map((m) => m.summary))),
     http.post('/api/missions', async ({ request }) => {
       const body = (await record(request)) as Parameters<FakeHome['startMission']>[0];
@@ -944,9 +1022,55 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
         }
         return new HttpResponse(null, { status: 204 });
       }
-      const runnable = side.status === 'failed' || side.status === 'interrupted';
+      const runnable =
+        side.status === 'failed' || side.status === 'interrupted' || side.status === 'skipped';
       if (!runnable || m.summary.state === 'stopped') {
         return json({ reason: 'side_slot_not_runnable', message: 'Cannot run again' }, 409);
+      }
+      // Run again of a switched-off Side Slot switches it on.
+      if (m.sideSlotsOff.includes(name)) {
+        home.emit({
+          type: 'side_slot.switched',
+          missionId: id,
+          seq: home.nextSeq(id),
+          slot: name,
+          on: true,
+        });
+      }
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.put('/api/missions/:id/side-slots/:name/switch', async ({ params, request }) => {
+      const body = (await record(request)) as { on?: unknown } | undefined;
+      const refused = refusal();
+      if (refused) return refused;
+      if (typeof body?.on !== 'boolean') {
+        return json({ issues: [{ field: 'on', message: 'Expected a boolean' }] }, 400);
+      }
+      const id = String(params.id);
+      const name = String(params.name);
+      const m = home.missions.get(id);
+      const known = m?.assembly.slots.some((s) =>
+        (s.sideSlots ?? []).some((x) => sideSlotName(x) === name),
+      );
+      if (!m || !known) return json({ reason: 'not_found' }, 404);
+      // A Mission recovered after a restart has no Runner to hold the switch.
+      if (m.transcriptLost && m.summary.state === 'stopped') {
+        return json(
+          { reason: 'side_slot_not_switchable', message: 'Resume the Mission first' },
+          409,
+        );
+      }
+      if (m.sideSlots.find((s) => s.name === name)?.status === 'running') {
+        return json({ reason: 'side_slot_running', message: 'The Side Slot runs' }, 409);
+      }
+      if (m.sideSlotsOff.includes(name) === body.on) {
+        home.emit({
+          type: 'side_slot.switched',
+          missionId: id,
+          seq: home.nextSeq(id),
+          slot: name,
+          on: body.on,
+        });
       }
       return new HttpResponse(null, { status: 204 });
     }),
@@ -1007,6 +1131,21 @@ export function handlersFor(home: FakeHome): HttpHandler[] {
       const id = String(params.id);
       const m = home.missions.get(id);
       if (!m) return json({ reason: 'not_found' }, 404);
+      // A Side Slot's question: the answer goes to the Side Slot, the Mission's state stays.
+      const sideQuestion = m.sideQuestions.find((q) => q.id === body.questionId);
+      if (sideQuestion) {
+        const parent = m.sideSlots.find((s) => s.name === sideQuestion.slot)?.parent ?? '';
+        home.emit({
+          type: 'question.answered',
+          missionId: id,
+          seq: home.nextSeq(id),
+          slot: sideQuestion.slot,
+          questionId: body.questionId,
+          answers: body.answers,
+          sideSlotOf: parent,
+        });
+        return new HttpResponse(null, { status: 204 });
+      }
       if (m.pendingQuestion?.id !== body.questionId)
         return json({ reason: 'no_such_question' }, 409);
       const slot = m.pendingQuestion.slot;

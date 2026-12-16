@@ -36,8 +36,12 @@ export interface ClockViewProps {
   onSlotClick?(name: string, event: React.MouseEvent<HTMLDivElement>): void;
   onSlotDoubleClick?(name: string): void;
   onCoreClick?(): void;
-  /** The status and selection of a Sub-pilot or Side Slot plate. */
-  plate?(plate: AttachedPlate): { status?: string | undefined; selected?: boolean };
+  /** The status, selection and waiting mark of a Sub-pilot or Side Slot plate. */
+  plate?(plate: AttachedPlate): {
+    status?: string | undefined;
+    selected?: boolean;
+    waiting?: boolean;
+  };
   onPlateClick?(plate: AttachedPlate): void;
   onLoopHover?(from: string | null): void;
   selected?: string | 'core' | null;
@@ -135,6 +139,7 @@ export function ClockView(props: ClockViewProps) {
               plate={plate}
               status={look.status}
               selected={look.selected}
+              waiting={look.waiting}
               onClick={onPlateClick && (() => onPlateClick(plate))}
             />
           );

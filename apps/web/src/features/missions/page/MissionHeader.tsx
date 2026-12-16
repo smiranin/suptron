@@ -4,8 +4,8 @@ import { useNavigate } from '@tanstack/react-router';
 import { CircleStop, ExternalLink, Play, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { missionsApi } from '../../../api/missions';
-import { CostLabel } from '../../../components/cost-label';
 import { StateBadge } from '../../../components/state-badge';
+import { UsageLabel } from '../../../components/usage-label';
 import { taskName } from '../model/selectors';
 import type { ReadyMissionState } from '../model/types';
 import { StopMissionDialog } from './StopMissionDialog';
@@ -19,7 +19,7 @@ export function useStopMission(id: string) {
   return { open, request: () => setOpen(true), cancel: () => setOpen(false), confirm };
 }
 
-/** Project / Assembly, Task, Workspace, state, cost, PR link, Stop, or Resume and Dismiss (FR-14, FR-33). */
+/** Project / Assembly, Task, Workspace, state, Usage, PR link, Stop, or Resume and Dismiss (FR-14, FR-33). */
 export function MissionHeader({ state, onStop }: { state: ReadyMissionState; onStop: () => void }) {
   const navigate = useNavigate();
   const { summary } = state;
@@ -48,7 +48,11 @@ export function MissionHeader({ state, onStop }: { state: ReadyMissionState; onS
           <h1 className="m-0 text-2xl font-bold tracking-[-0.03em]">
             {summary.projectName} / {summary.assemblyName}
           </h1>
-          <StateBadge state={summary.state} note={summary.note} />
+          <StateBadge
+            state={summary.state}
+            note={summary.note}
+            sideSlotAsking={summary.sideSlotsAsking !== undefined}
+          />
         </div>
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span>
@@ -60,9 +64,7 @@ export function MissionHeader({ state, onStop }: { state: ReadyMissionState; onS
               {summary.workspace.branch ? ` @ ${summary.workspace.branch}` : ''}
             </span>
           )}
-          <span>
-            Cost: <CostLabel cost={summary.cost} /> <span className="text-xs">(estimate)</span>
-          </span>
+          <UsageLabel usage={summary.usage} prefixed />
           {pr && (
             <a
               href={pr.url}

@@ -28,6 +28,7 @@ const startSchema = z.object({
 });
 
 const retrySchema = z.object({ note: z.string().optional() });
+const switchSchema = z.object({ on: z.boolean() });
 const answerSchema = z.object({
   questionId: z.string().min(1),
   answers: z.record(z.string(), z.string()),
@@ -57,6 +58,8 @@ export function missionDetail(ctx: ServerContext, id: string): MissionDetail | u
     ships: chosenShips(record.snapshot),
     slots: record.slots,
     sideSlots: record.sideSlots,
+    sideQuestions: record.sideQuestions,
+    sideSlotsOff: record.sideSlotsOff,
     // A recovered Mission has no sections until it is resumed; then only the new ones.
     transcript: ctx.transcripts.sections(id),
     transcriptLost: record.transcriptLost,
@@ -144,6 +147,24 @@ export function registerMissionRoutes(app: FastifyInstance, ctx: ServerContext):
         if (error instanceof WorkspaceBusyError) {
           return fail(reply, 409, { reason: 'workspace_busy', missionId: error.missionId });
         }
+        return stateError(reply, error);
+      }
+    },
+  );
+
+  app.put<{ Params: { id: string; name: string } }>(
+    '/api/missions/:id/side-slots/:name/switch',
+    async (request, reply) => {
+      const body = switchSchema.safeParse(request.body);
+      if (!body.success) {
+        return fail(reply, 400, {
+          issues: body.error.issues.map((i) => ({ field: 'on', message: i.message })),
+        });
+      }
+      try {
+        ctx.registry.switchSideSlot(request.params.id, request.params.name, body.data.on);
+        return reply.status(204).send();
+      } catch (error) {
         return stateError(reply, error);
       }
     },

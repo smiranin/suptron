@@ -1,4 +1,4 @@
-import type { MissionEvent } from '@suptron/runtime/browser';
+import type { AccountUsage, MissionEvent } from '@suptron/runtime/browser';
 
 export type LiveStatus = 'connecting' | 'open' | 'closed';
 
@@ -6,6 +6,8 @@ export interface LiveHandlers {
   onEvent(event: MissionEvent): void;
   onResync(): void;
   onStatus(status: LiveStatus): void;
+  /** A new reading of the account's Usage Windows; sent on a subscription without a Mission only. */
+  onAccountUsage?: (usage: AccountUsage) => void;
 }
 
 export interface SubscribeOptions {
@@ -51,6 +53,13 @@ export class FakeLiveEvents implements LiveEvents {
     for (const { options, handlers } of [...this.subscriptions]) {
       if (options.missionId === event.missionId) handlers.onEvent(event);
       else if (options.missionId === undefined && global) handlers.onEvent(event);
+    }
+  }
+
+  /** Delivers a reading of the account to the subscribers of the list. */
+  emitAccountUsage(usage: AccountUsage): void {
+    for (const { options, handlers } of [...this.subscriptions]) {
+      if (options.missionId === undefined) handlers.onAccountUsage?.(usage);
     }
   }
 

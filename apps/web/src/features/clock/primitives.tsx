@@ -1,4 +1,5 @@
 import { cn } from '@suptron/ui/lib/utils';
+import { MessageCircleQuestion } from 'lucide-react';
 import type { HTMLAttributes, ReactNode } from 'react';
 import { polarToCartesian, type Point } from '../../lib/geometry';
 import {
@@ -272,16 +273,21 @@ const PLATE_LABEL: Record<AttachedKind, string> = {
   sideSlot: 'Side Slot',
 };
 
-/** One Sub-pilot or Side Slot outside its Slot's card; `status` colours it on the Mission page. */
+/**
+ * One Sub-pilot or Side Slot outside its Slot's card; on the Mission page `status` colours it and
+ * `waiting` marks a Side Slot that waits for the Commander's answer.
+ */
 export function AttachedPlateShell({
   plate,
   status,
   selected,
+  waiting,
   onClick,
 }: {
   plate: AttachedPlate;
   status?: string | undefined;
   selected?: boolean | undefined;
+  waiting?: boolean | undefined;
   onClick?: (() => void) | undefined;
 }) {
   return (
@@ -293,6 +299,7 @@ export function AttachedPlateShell({
       data-name={plate.name}
       data-status={status}
       data-selected={selected ? 'true' : undefined}
+      data-waiting={waiting ? 'true' : undefined}
       aria-label={`${PLATE_LABEL[plate.kind]} ${plate.name} of ${plate.slot}`}
       title={`${PLATE_LABEL[plate.kind]} ${plate.name}${status ? `: ${status}` : ''}`}
       onClick={(event) => {
@@ -313,7 +320,10 @@ export function AttachedPlateShell({
       )}
     >
       {status && <span className={cn('size-2 shrink-0 rounded-full', plateStatusColor(status))} />}
-      <span className="min-w-0 truncate font-mono">{plate.name}</span>
+      <span className="min-w-0 flex-1 truncate font-mono">{plate.name}</span>
+      {waiting && (
+        <MessageCircleQuestion aria-hidden="true" className="text-warning size-3 shrink-0" />
+      )}
     </button>
   );
 }
@@ -329,6 +339,7 @@ function plateStatusColor(status: string): string {
       return 'bg-destructive';
     case 'waiting':
     case 'interrupted':
+    case 'skipped':
       return 'bg-warning';
     default:
       return 'bg-muted-foreground';

@@ -11,16 +11,17 @@ import { Button } from '@suptron/ui/components/button';
 import { Input } from '@suptron/ui/components/input';
 import { Label } from '@suptron/ui/components/label';
 import { Switch } from '@suptron/ui/components/switch';
-import { cn } from '@suptron/ui/lib/utils';
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Plus } from 'lucide-react';
+import { useState } from 'react';
 import { ModelSelect } from '../../../components/model-select';
 import { NameField, nameError } from '../../../components/name-field';
 import { UnitPicker } from '../palette/UnitPicker';
 import type { AttachedList, Command } from '../model/reducer';
 import { earlierSlots, type UnitIndex } from '../model/selectors';
+import { AttachedRow, movedItem } from './AttachedRow';
 import { ContextFields } from './ContextFields';
 import { OverrideField } from './OverrideField';
+import { SlotQuestionsField } from './SlotQuestionsField';
 import { UnitTextAddition } from './UnitTextAddition';
 
 /** A row of the panel to bring into view, as a click on a plate of the clock asks. */
@@ -235,12 +236,7 @@ function SideSlotRow({
     add: (unitName) => setSubPilots([...subPilots, { unit: unitName }]),
     patch: (i, p) =>
       setSubPilots(subPilots.map((sub, j) => (j === i ? withoutUnset({ ...sub, ...p }) : sub))),
-    move: (i, to) => {
-      const next = [...subPilots];
-      const [item] = next.splice(i, 1);
-      next.splice(Math.min(Math.max(0, to), next.length), 0, item!);
-      setSubPilots(next);
-    },
+    move: (i, to) => setSubPilots(movedItem(subPilots, i, to)),
     remove: (i) => setSubPilots(subPilots.filter((_, j) => j !== i)),
   };
   const readable = [...earlierSlots(doc, slot.name).map((s) => s.name), slot.name];
@@ -305,6 +301,29 @@ function SideSlotRow({
           label={name}
         />
       </div>
+      <label className="flex items-center justify-between gap-2 text-sm">
+        May ask the Commander
+        <Switch
+          checked={side.mayAskCommander === true}
+          aria-label={`May ask the Commander: ${name}`}
+          onCheckedChange={(v) => patch({ mayAskCommander: v ? true : undefined })}
+        />
+      </label>
+      <div className="flex flex-col gap-2">
+        <Label>Slot Questions of {name}</Label>
+        <p className="text-muted-foreground text-xs">
+          Questions put, right before {name} starts, to the Pilot of this or an earlier Slot in the
+          session it kept. Without every answer {name} does not start.
+        </p>
+        <SlotQuestionsField
+          owner={name}
+          items={side.slotQuestions ?? []}
+          slots={readable}
+          onChange={(slotQuestions) =>
+            patch({ slotQuestions: slotQuestions.length > 0 ? slotQuestions : undefined })
+          }
+        />
+      </div>
       <div className="flex flex-col gap-2">
         <Label>Sub-pilots of {name}</Label>
         <SubPilotList owner={name} items={subPilots} units={units} actions={sideActions} />
@@ -318,81 +337,6 @@ function withoutUnset(sub: SubPilotFile): SubPilotFile {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(sub)) if (value !== undefined) out[key] = value;
   return out as SubPilotFile;
-}
-
-/** The frame of one row: its title, move up and down, remove, and its fields. */
-function AttachedRow({
-  testId,
-  label,
-  title,
-  index,
-  count,
-  onMove,
-  onRemove,
-  focused,
-  children,
-}: {
-  testId: string;
-  label: string;
-  title: string;
-  index: number;
-  count: number;
-  onMove(toIndex: number): void;
-  onRemove(): void;
-  focused: boolean;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (focused) ref.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [focused]);
-  return (
-    <div
-      ref={ref}
-      role="group"
-      aria-label={label}
-      data-testid={testId}
-      data-focused={focused || undefined}
-      className={cn(
-        'border-border flex flex-col gap-3 rounded-lg border p-3',
-        focused && 'ring-primary ring-2',
-      )}
-    >
-      <div className="flex items-center gap-1">
-        <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold">{title}</span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={`Move ${label} up`}
-          disabled={index === 0}
-          onClick={() => onMove(index - 1)}
-        >
-          <ArrowUp aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={`Move ${label} down`}
-          disabled={index === count - 1}
-          onClick={() => onMove(index + 1)}
-        >
-          <ArrowDown aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={`Remove ${label}`}
-          onClick={onRemove}
-        >
-          <Trash2 aria-hidden="true" />
-        </Button>
-      </div>
-      {children}
-    </div>
-  );
 }
 
 /** The model of a Sub-pilot or a Side Slot: the Unit's, or an override. */

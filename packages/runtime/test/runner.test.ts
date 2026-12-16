@@ -6,16 +6,20 @@ import {
   MissionRegistry,
   MissionStartError,
   MissionStateError,
+  NO_USAGE_WINDOWS_REASON,
   RealGitClient,
   WorkspaceBusyError,
   type AssemblyFile,
   type Check,
   type MissionEvent,
+  type MissionRegistryDeps,
   type MissionTask,
   type ProfileFile,
   type Question,
   type UnitFile,
   RESUME_NOTE,
+  SLOT_QUESTION_FRAME,
+  SWITCHED_OFF_BY_COMMANDER,
   USAGE_CONTINUE_PROMPT,
   defaultMissionTitle,
   ledgerRelPath,
@@ -87,6 +91,7 @@ async function harness(
   assemblies: AssemblyFile[],
   kind: WorkspaceKind = 'repository',
   profileOverrides: Partial<ProfileFile> = {},
+  registryOverrides: Partial<MissionRegistryDeps> = {},
 ): Promise<Harness> {
   const repo = await tempRepo();
   const home = await mkdtemp(join(tmpdir(), 'suptron-home-'));
@@ -113,6 +118,7 @@ async function harness(
     ciNoneGraceMs: 0,
     ciWaitTimeoutMs: 300,
     usageResetMarginMs: 0,
+    ...registryOverrides,
   });
   const events: MissionEvent[] = [];
   registry.events.onAny((e) => events.push(e));
@@ -2443,5 +2449,1140 @@ describe('Side Slots over a restart, a Resume and Run again', () => {
     expect(() => h!.registry.runSideSlot(third, 'docs')).toThrow(
       expect.objectContaining({ reason: 'side_slot_not_runnable' }),
     );
+  });
+});
+
+describe('Side Slots that ask', () => {
+  let h: Harness | undefined;
+  afterEach(() => cleanup(h));
+
+  const question = (text = 'Write the note?'): Question[] => [
+    {
+      question: text,
+      header: 'Note',
+      options: [{ label: 'Yes', description: '' }],
+      multiSelect: false,
+    },
+  ];
+  /** A held step and the means to let it go. */
+  const gate = () => {
+    let open!: () => void;
+    const promise = new Promise<void>((resolve) => (open = resolve));
+    return { step: { wait: promise } as FakeStep, open };
+  };
+  const ended = (h: Harness) =>
+    h.events.flatMap((e) =>
+      e.type === 'side_slot.ended' ? [[e.slot, e.status, e.note ?? '']] : [],
+    );
+  /** a (kept session) → b; on b: docs, which asks the Pilot of a, then log. */
+  const asking = (docs: Record<string, unknown> = {}) =>
+    linear([
+      { name: 'a', unit: 'a', memoryMode: 'persistent' },
+      {
+        name: 'b',
+        unit: 'b',
+        sideSlots: [
+          {
+            unit: 'docs',
+            slotQuestions: [{ slot: 'a', text: 'What did you have to find out?' }],
+            ...docs,
+          },
+          { unit: 'log' },
+        ],
+      },
+    ]);
+  const units = () => [unit('a', [PASS]), unit('b', [PASS]), unit('docs'), unit('log')];
+  /** The Pilot of a: its Attempt first, then the answer turn `answer`. */
+  const answering = (answer: FakeStep[]) => (call: FakeCall) =>
+    call.prompt.startsWith(SLOT_QUESTION_FRAME) ? answer : [{ result: { output: 'a output' } }];
+
+  it('gives a Side Slot the answer of an earlier Pilot, asked in its kept session after its last Attempt', async () => {
+    h = await harness(units(), [asking()]);
+    h.engine.script(
+      'pilot',
+      'a',
+      answering([
+        { activity: { phase: 'thinking' } },
+        { text: 'Let me recall.' },
+        { result: { output: 'The API keeps no docs.', cost: { usd: 0.5 }, handover: null } },
+      ]),
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+
+    const [attempt, asked] = h.engine.callsFor('pilot', 'a');
+    expect(asked!.spec.resumeSessionId).toBe(attempt!.sessionId);
+    expect(asked!.spec.allowQuestions).toBe(false);
+    expect(asked!.spec.systemPrompt).toEqual(attempt!.spec.systemPrompt);
+    expect(asked!.prompt).toBe(`${SLOT_QUESTION_FRAME}\n\nWhat did you have to find out?`);
+    const docs = h.engine.callsFor('pilot', 'docs')[0]!;
+    expect(docs.prompt).toContain(
+      '## Answer of the Pilot of "a"\n\nAsked: What did you have to find out?\n\nAnswer:\n\nThe API keeps no docs.',
+    );
+    // The answer turn is asked after the Side Slot started and before its own Pilot.
+    const types = h.types(id).filter((t) => t.startsWith('side_slot') || t.startsWith('slot_q'));
+    expect(types.slice(0, 6)).toEqual([
+      'side_slot.waiting',
+      'side_slot.waiting',
+      'side_slot.started',
+      'slot_question.asked',
+      'slot_question.answered',
+      'side_slot.ended',
+    ]);
+    expect(h.events.find((e) => e.type === 'slot_question.answered')).toMatchObject({
+      slot: 'docs',
+      asked: 'a',
+      answer: 'The API keeps no docs.',
+    });
+    // What the answering Pilot writes on the way is not reported; its sign of life is the Side Slot's.
+    expect(
+      h.events.some((e) => e.type === 'agent.text' && e.payload.text === 'Let me recall.'),
+    ).toBe(false);
+    expect(h.events.some((e) => e.type === 'agent.activity' && e.slot === 'docs')).toBe(true);
+    // The cost is the Side Slot's; the asked Slot's record, output and counts stay as they were.
+    const detail = h.registry.get(id)!;
+    expect(detail.sideSlots[0]!.cost.usd).toBeCloseTo(0.5 + 0.01);
+    const a = detail.slots.find((s) => s.name === 'a')!;
+    expect(a).toMatchObject({
+      attempts: 1,
+      loops: 0,
+      lastOutput: expect.stringContaining('a output'),
+    });
+    expect(a.cost.usd).toBeCloseTo(0.01);
+    expect(a.resolutions).toBeUndefined();
+    // The Core takes no part in a Slot Question: it is called for the Slots and the report only.
+    expect(h.engine.callsFor('core', 'core').map((c) => coreCallName(c.prompt))).toEqual([
+      'composeSlotPrompt',
+      'composeSlotPrompt',
+      'finalReport',
+    ]);
+    expect(ended(h).map(([slot, status]) => [slot, status])).toEqual([
+      ['docs', 'done'],
+      ['log', 'done'],
+    ]);
+  });
+
+  it('takes "nothing to tell" for an answer', async () => {
+    h = await harness(units(), [asking()]);
+    h.engine.script(
+      'pilot',
+      'a',
+      answering([{ result: { output: 'Nothing to tell.', handover: null } }]),
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    expect(h.engine.callsFor('pilot', 'docs')[0]!.prompt).toContain('Nothing to tell.');
+    expect(h.registry.get(id)!.sideSlots[0]!.status).toBe('done');
+  });
+
+  it.each([
+    [
+      'its session is gone',
+      [{ error: 'No conversation found', sessionLost: true }],
+      'no longer exists',
+    ],
+    ['the Engine fails', [{ error: 'network down' }], 'network down'],
+    [
+      'the usage limit refuses',
+      [{ usageLimit: { resetsAt: '2099-01-01T00:00:00Z' } }],
+      'usage limit',
+    ],
+    ['the answer is empty', [{ result: { output: '  ', handover: null } }], 'without an answer'],
+  ] as [string, FakeStep[], string][])(
+    'skips the Side Slot when %s, and the next one starts',
+    async (_cause, steps, reason) => {
+      h = await harness(units(), [asking()]);
+      h.engine.script('pilot', 'a', answering(steps));
+      const id = await h.start();
+      await h.waitForState(id, 'completed');
+      expect(ended(h)).toEqual([
+        [
+          'docs',
+          'skipped',
+          expect.stringMatching(new RegExp(`^No answer from the Pilot of "a": .*${reason}`)),
+        ],
+        ['log', 'done', expect.any(String)],
+      ]);
+      expect(h.engine.callsFor('pilot', 'docs')).toEqual([]);
+      expect(h.types(id)).not.toContain('slot_question.answered');
+      const detail = h.registry.get(id)!;
+      expect(detail.summary.state).toBe('completed');
+      expect(detail.sideSlots[0]).toMatchObject({ status: 'skipped', starts: 1 });
+      expect(detail.slots.find((s) => s.name === 'a')!.attempts).toBe(1);
+      // nothing asks again by itself
+      expect(h.engine.callsFor('pilot', 'a')).toHaveLength(2);
+    },
+  );
+
+  it('skips the Side Slot when the asked Slot keeps no session after a toggle at Launch', async () => {
+    h = await harness(
+      [unit('a', [PASS], { mayAskCommander: true }), unit('b', [PASS]), unit('docs'), unit('log')],
+      [
+        linear([
+          { name: 'a', unit: 'a' },
+          {
+            name: 'b',
+            unit: 'b',
+            sideSlots: [{ unit: 'docs', slotQuestions: [{ slot: 'a', text: 'q' }] }],
+          },
+        ]),
+      ],
+    );
+    const id = await h.start('feature', { toggles: { a: false } });
+    await h.waitForState(id, 'completed');
+    expect(ended(h)).toEqual([['docs', 'skipped', expect.stringContaining('fresh')]]);
+    expect(h.engine.callsFor('pilot', 'a')).toHaveLength(1);
+  });
+
+  it('asks again on Run again of a skipped Side Slot', async () => {
+    h = await harness(units(), [asking()]);
+    let asked = 0;
+    h.engine.script('pilot', 'a', (call) => {
+      if (!call.prompt.startsWith(SLOT_QUESTION_FRAME)) return [{ result: { output: 'a output' } }];
+      asked += 1;
+      return asked === 1
+        ? [{ error: 'network down' }]
+        : [{ result: { output: 'Found it.', handover: null } }];
+    });
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    expect(h.registry.get(id)!.sideSlots[0]!.status).toBe('skipped');
+    h.registry.runSideSlot(id, 'docs');
+    await h.waitFor((es) => es.filter((e) => e.type === 'mission.completed').length === 2);
+    expect(h.registry.get(id)!.sideSlots[0]).toMatchObject({ status: 'done', starts: 2 });
+    expect(h.engine.callsFor('pilot', 'docs')[0]!.prompt).toContain('Found it.');
+  });
+
+  it('lets an Attempt of the asked Slot wait for an answer turn in flight', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('b', [FAIL]), unit('docs')],
+      [
+        linear([
+          {
+            name: 'a',
+            unit: 'a',
+            memoryMode: 'persistent',
+            sideSlots: [{ unit: 'docs', slotQuestions: [{ slot: 'a', text: 'q' }] }],
+          },
+          { name: 'b', unit: 'b', loop: { target: 'a', limit: 1 } },
+        ]),
+      ],
+    );
+    const held = gate();
+    h.engine.script(
+      'pilot',
+      'a',
+      answering([held.step, { result: { output: 'An answer.', handover: null } }]),
+    );
+    const id = await h.start();
+    // b failed and looped back: the second Attempt of a has started but waits for the answer turn
+    await h.waitFor((es) =>
+      es.some((e) => e.type === 'slot.started' && e.slot === 'a' && e.loopFrom === 'b'),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.engine.callsFor('pilot', 'a')).toHaveLength(2);
+    held.open();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'a').length === 3);
+    const [first, answer, second] = h.engine.callsFor('pilot', 'a');
+    expect(answer!.prompt.startsWith(SLOT_QUESTION_FRAME)).toBe(true);
+    expect(second!.prompt.startsWith(SLOT_QUESTION_FRAME)).toBe(false);
+    expect(second!.spec.resumeSessionId).toBe(first!.sessionId);
+    await h.waitForState(id, 'needs_attention');
+    await h.registry.stop(id);
+  });
+
+  it('lets a Slot Question wait for an Attempt of the asked Slot in flight', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('b', [FAIL]), unit('log'), unit('docs')],
+      [
+        linear([
+          {
+            name: 'a',
+            unit: 'a',
+            memoryMode: 'persistent',
+            sideSlots: [
+              { unit: 'log' },
+              { unit: 'docs', slotQuestions: [{ slot: 'a', text: 'q' }] },
+            ],
+          },
+          { name: 'b', unit: 'b', loop: { target: 'a', limit: 1 } },
+        ]),
+      ],
+    );
+    const log = gate();
+    const second = gate();
+    h.engine.script('pilot', 'log', [log.step, { result: { output: 'Logged.' } }]);
+    h.engine.script('pilot', 'a', (call) =>
+      call.prompt.startsWith(SLOT_QUESTION_FRAME)
+        ? [{ result: { output: 'An answer.', handover: null } }]
+        : call.index === 1
+          ? [second.step, { result: { output: 'a output 2' } }]
+          : [{ result: { output: 'a output' } }],
+    );
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'a').length === 2);
+    log.open();
+    await h.waitFor((es) => es.some((e) => e.type === 'slot_question.asked'));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(h.engine.callsFor('pilot', 'a')).toHaveLength(2);
+    second.open();
+    await h.waitFor((es) => es.some((e) => e.type === 'slot_question.answered'));
+    const calls = h.engine.callsFor('pilot', 'a');
+    expect(calls[2]!.prompt.startsWith(SLOT_QUESTION_FRAME)).toBe(true);
+    await h.waitForState(id, 'needs_attention');
+    await h.registry.stop(id);
+  });
+
+  it('ends a Side Slot stopped while it asks as failed, and the Mission completes', async () => {
+    h = await harness(units(), [asking()]);
+    h.engine.script('pilot', 'a', answering([{ wait: new Promise(() => {}) }]));
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'slot_question.asked'));
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'a').length === 2);
+    await h.registry.stopSideSlot(id, 'docs');
+    await h.waitForState(id, 'completed');
+    expect(ended(h).map(([s, status, note]) => [s, status, note])).toEqual([
+      ['docs', 'failed', 'Stopped by the Commander'],
+      ['log', 'done', expect.any(String)],
+    ]);
+    expect(h.engine.callsFor('pilot', 'a')[1]!.interrupted).toBe(true);
+  });
+
+  it('stops a Mission whose Side Slot asks, without waiting for the answer turn', async () => {
+    h = await harness(units(), [asking()]);
+    h.engine.script('pilot', 'a', answering([{ wait: new Promise(() => {}) }]));
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'a').length === 2);
+    await h.registry.stop(id);
+    expect(h.registry.get(id)!.summary.state).toBe('stopped');
+    expect(h.registry.get(id)!.sideSlots.map((s) => [s.name, s.status])).toEqual([
+      ['docs', 'interrupted'],
+      ['log', 'interrupted'],
+    ]);
+  });
+
+  it('lets a flagged Side Slot ask the Commander while the Mission goes on', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('b', [PASS]), unit('docs'), unit('log')],
+      [
+        linear([
+          {
+            name: 'a',
+            unit: 'a',
+            sideSlots: [{ unit: 'docs', mayAskCommander: true }, { unit: 'log' }],
+          },
+          { name: 'b', unit: 'b' },
+        ]),
+      ],
+    );
+    h.engine.script('pilot', 'docs', [
+      { question: question() },
+      { result: { output: 'Written.' } },
+    ]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'mission.reported'));
+    const asked = h.events.find((e) => e.type === 'question.asked')!;
+    expect(asked).toMatchObject({ slot: 'docs', sideSlotOf: 'a' });
+    const questionId = asked.type === 'question.asked' ? asked.questionId : '';
+    let detail = h.registry.get(id)!;
+    // The Mission does not wait: b is done and the report written; the chain after docs waits.
+    expect(detail.summary.state).toBe('running');
+    expect(detail.slots.find((s) => s.name === 'b')!.lastOutput).toBeDefined();
+    expect(detail.pendingQuestion).toBeUndefined();
+    expect(detail.summary.sideSlotsAsking).toEqual(['docs']);
+    expect(detail.sideQuestions).toEqual([{ id: questionId, slot: 'docs', questions: question() }]);
+    expect(h.registry.list()[0]!.sideSlotsAsking).toEqual(['docs']);
+    expect(h.types(id)).not.toContain('mission.completed');
+    expect(h.events.some((e) => e.type === 'side_slot.started' && e.slot === 'log')).toBe(false);
+    expect(
+      h.events.some((e) => e.type === 'mission.state' && e.state === 'waiting_for_owner'),
+    ).toBe(false);
+    expect(h.engine.callsFor('pilot', 'docs')[0]!.spec.allowQuestions).toBe(true);
+
+    const states = h.events.filter((e) => e.type === 'mission.state').length;
+    h.registry.answer(id, questionId, { 'Write the note?': 'Yes' });
+    await h.waitForState(id, 'completed');
+    expect(h.events.find((e) => e.type === 'question.answered')).toMatchObject({
+      slot: 'docs',
+      sideSlotOf: 'a',
+      answers: { 'Write the note?': 'Yes' },
+    });
+    // The answer changed no state: the next one is Completed
+    expect(h.events.filter((e) => e.type === 'mission.state').length).toBe(states + 1);
+    expect(h.engine.callsFor('pilot', 'docs')[0]!.answers).toEqual([{ 'Write the note?': 'Yes' }]);
+    detail = h.registry.get(id)!;
+    expect(detail.summary.sideSlotsAsking).toBeUndefined();
+    expect(detail.sideQuestions).toEqual([]);
+    expect(ended(h).map(([s, status]) => [s, status])).toEqual([
+      ['docs', 'done'],
+      ['log', 'done'],
+    ]);
+  });
+
+  it('withdraws the question of a Side Slot stopped while it waits, and the Mission completes', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs', mayAskCommander: true }] }])],
+    );
+    h.engine.script('pilot', 'docs', [{ question: question() }, { result: { output: 'never' } }]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'question.asked'));
+    await h.registry.stopSideSlot(id, 'docs');
+    await h.waitForState(id, 'completed');
+    expect(h.engine.callsFor('pilot', 'docs')[0]!.dismissed).toBe(true);
+    const detail = h.registry.get(id)!;
+    expect(detail.summary.sideSlotsAsking).toBeUndefined();
+    expect(detail.sideQuestions).toEqual([]);
+    expect(detail.sideSlots[0]).toMatchObject({
+      status: 'failed',
+      note: 'Stopped by the Commander',
+    });
+  });
+
+  it('withdraws the question of a Side Slot with a Stop of the Mission', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs', mayAskCommander: true }] }])],
+    );
+    h.engine.script('pilot', 'docs', [{ question: question() }, { result: { output: 'never' } }]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'question.asked'));
+    await h.registry.stop(id);
+    expect(h.engine.callsFor('pilot', 'docs')[0]!.dismissed).toBe(true);
+    expect(h.registry.get(id)!.sideSlots[0]!.status).toBe('interrupted');
+    expect(h.registry.get(id)!.summary.sideSlotsAsking).toBeUndefined();
+  });
+
+  it("keeps a Slot's question and a Side Slot's open at once, each answered by its id", async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('b', [PASS], { mayAskCommander: true }), unit('docs')],
+      [
+        linear([
+          { name: 'a', unit: 'a', sideSlots: [{ unit: 'docs', mayAskCommander: true }] },
+          { name: 'b', unit: 'b' },
+        ]),
+      ],
+    );
+    h.engine.script('pilot', 'docs', [
+      { question: question('Side?') },
+      { result: { output: 'ok' } },
+    ]);
+    h.engine.script('pilot', 'b', [{ question: question('Slot?') }, { result: { output: 'ok' } }]);
+    const id = await h.start();
+    await h.waitForState(id, 'waiting_for_owner');
+    await h.waitFor((es) => es.filter((e) => e.type === 'question.asked').length === 2);
+    const asked = h.events.flatMap((e) => (e.type === 'question.asked' ? [e] : []));
+    const side = asked.find((e) => e.slot === 'docs')!;
+    const slot = asked.find((e) => e.slot === 'b')!;
+    h.registry.answer(id, side.questionId, { 'Side?': 'Yes' });
+    expect(h.registry.get(id)!.summary.state).toBe('waiting_for_owner');
+    expect(h.registry.get(id)!.pendingQuestion?.id).toBe(slot.questionId);
+    h.registry.answer(id, slot.questionId, { 'Slot?': 'Yes' });
+    await h.waitForState(id, 'completed');
+  });
+
+  it('leaves an unflagged Side Slot unable to ask, though its Unit may', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs', [], { mayAskCommander: true })],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs' }] }])],
+    );
+    h.engine.script('pilot', 'docs', [{ question: question() }, { result: { output: 'ok' } }]);
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    const call = h.engine.callsFor('pilot', 'docs')[0]!;
+    expect(call.spec.allowQuestions).toBe(false);
+    expect(call.dismissed).toBe(true);
+    expect(h.types(id)).not.toContain('question.asked');
+  });
+
+  it('marks a Side Slot that waited for an answer interrupted after a restart', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs', mayAskCommander: true }] }])],
+    );
+    h.engine.script('pilot', 'docs', [{ question: question() }, { result: { output: 'ok' } }]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'question.asked'));
+    // the ledger is written on a later change than the question itself
+    await h.waitFor(() => h!.registry.get(id)!.summary.sideSlotsAsking !== undefined);
+    await new Promise((r) => setTimeout(r, 20));
+    await h.registry.flush();
+    const restarted = new MissionRegistry({
+      home: h.home,
+      engine: h.engine,
+      host: h.host,
+      git: new RealGitClient(),
+    });
+    await restarted.recoverInterrupted();
+    const detail = restarted.get(id)!;
+    expect(detail.sideSlots[0]!.status).toBe('interrupted');
+    expect(detail.summary.sideSlotsAsking).toBeUndefined();
+    expect(detail.sideQuestions).toEqual([]);
+    await h.registry.stop(id);
+    await restarted.flush();
+  });
+
+  it('skips a Side Slot switched off before its turn, without asking anything', async () => {
+    h = await harness(units(), [asking()]);
+    const held = gate();
+    h.engine.script('pilot', 'b', [held.step, { result: { output: 'b output' } }]);
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'b').length === 1);
+    h.registry.switchSideSlot(id, 'docs', false);
+    expect(h.registry.get(id)!.sideSlotsOff).toEqual(['docs']);
+    held.open();
+    await h.waitForState(id, 'completed');
+    expect(h.events.find((e) => e.type === 'side_slot.switched')).toMatchObject({
+      slot: 'docs',
+      on: false,
+    });
+    expect(ended(h)).toEqual([
+      ['docs', 'skipped', SWITCHED_OFF_BY_COMMANDER],
+      ['log', 'done', expect.any(String)],
+    ]);
+    expect(h.events.some((e) => e.type === 'side_slot.started' && e.slot === 'docs')).toBe(false);
+    expect(h.types(id)).not.toContain('slot_question.asked');
+    expect(h.engine.callsFor('pilot', 'a')).toHaveLength(1);
+    expect(h.registry.get(id)!.sideSlots[0]).toMatchObject({ status: 'skipped', starts: 0 });
+  });
+
+  it('runs a Side Slot switched off and on again before its turn', async () => {
+    h = await harness(units(), [asking({ slotQuestions: undefined })]);
+    const held = gate();
+    h.engine.script('pilot', 'b', [held.step, { result: { output: 'b output' } }]);
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'b').length === 1);
+    h.registry.switchSideSlot(id, 'docs', false);
+    h.registry.switchSideSlot(id, 'docs', true);
+    held.open();
+    await h.waitForState(id, 'completed');
+    expect(ended(h).map(([s, status]) => [s, status])).toEqual([
+      ['docs', 'done'],
+      ['log', 'done'],
+    ]);
+    expect(h.registry.get(id)!.sideSlotsOff).toEqual([]);
+  });
+
+  it('refuses to switch a running Side Slot and an unknown one', async () => {
+    h = await harness(units(), [asking({ slotQuestions: undefined })]);
+    h.engine.script('pilot', 'docs', [{ wait: new Promise(() => {}) }]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'side_slot.started'));
+    expect(() => h!.registry.switchSideSlot(id, 'docs', false)).toThrow(
+      expect.objectContaining({ reason: 'side_slot_running' }),
+    );
+    expect(() => h!.registry.switchSideSlot(id, 'nope', false)).toThrow(
+      expect.objectContaining({ reason: 'not_found' }),
+    );
+    // the one waiting behind it may be switched
+    h.registry.switchSideSlot(id, 'log', false);
+    await h.registry.stop(id);
+  });
+
+  it('keeps the switch over a Stop and a Resume, and over a restart', async () => {
+    h = await harness(units(), [asking({ slotQuestions: undefined })]);
+    h.engine.script('pilot', 'b', (call) =>
+      call.index === 0 ? [{ wait: new Promise(() => {}) }] : [{ result: { output: 'b output' } }],
+    );
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'b').length === 1);
+    h.registry.switchSideSlot(id, 'docs', false);
+    await h.registry.stop(id);
+    await h.registry.flush();
+
+    const restarted = new MissionRegistry({
+      home: h.home,
+      engine: h.engine,
+      host: h.host,
+      git: new RealGitClient(),
+    });
+    restarted.events.onAny((e) => h!.events.push(e));
+    await restarted.recoverInterrupted();
+    expect(restarted.get(id)!.sideSlotsOff).toEqual(['docs']);
+    expect(() => restarted.switchSideSlot(id, 'docs', true)).toThrow(
+      expect.objectContaining({ reason: 'side_slot_not_switchable' }),
+    );
+    await restarted.resume(id);
+    await h.waitFor((es) => es.some((e) => e.type === 'mission.completed'));
+    expect(ended(h).map(([s, status]) => [s, status])).toEqual([
+      ['docs', 'skipped'],
+      ['log', 'done'],
+    ]);
+    await restarted.flush();
+  });
+
+  it('runs a switched-off Side Slot again and leaves it on', async () => {
+    h = await harness(units(), [asking({ slotQuestions: undefined })]);
+    const held = gate();
+    h.engine.script('pilot', 'b', [held.step, { result: { output: 'b output' } }]);
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'b').length === 1);
+    h.registry.switchSideSlot(id, 'docs', false);
+    held.open();
+    await h.waitForState(id, 'completed');
+    h.registry.runSideSlot(id, 'docs');
+    await h.waitFor((es) => es.filter((e) => e.type === 'mission.completed').length === 2);
+    expect(
+      h.events
+        .filter((e) => e.type === 'side_slot.switched')
+        .map((e) => e.type === 'side_slot.switched' && e.on),
+    ).toEqual([false, true]);
+    expect(h.registry.get(id)!.sideSlots[0]).toMatchObject({ status: 'done', starts: 1 });
+    expect(h.registry.get(id)!.sideSlotsOff).toEqual([]);
+  });
+
+  it('adds to the report how the Side Slots it could not tell the end of ended', async () => {
+    h = await harness(units(), [asking()]);
+    // The answer turn is held until the report is written, so neither Side Slot has ended then.
+    const answer = gate();
+    h.engine.script('pilot', 'a', answering([answer.step, { error: 'network down' }]));
+    const held = gate();
+    h.engine.script('pilot', 'b', [held.step, { result: { output: 'b output' } }]);
+    const id = await h.start();
+    await h.waitFor(() => h!.engine.callsFor('pilot', 'b').length === 1);
+    h.registry.switchSideSlot(id, 'log', false);
+    held.open();
+    await h.waitFor((es) => es.some((e) => e.type === 'mission.reported'));
+    answer.open();
+    await h.waitForState(id, 'completed');
+    const completed = h.events.find((e) => e.type === 'mission.completed')!;
+    const report = completed.type === 'mission.completed' ? completed.report : '';
+    expect(report).toBe(
+      [
+        'All Slots completed.',
+        '## Side Slots after the report',
+        [
+          '- **docs** (after "b"): skipped. No answer from the Pilot of "a": the Engine failed: network down',
+          '- **log** (after "b"): skipped. Switched off by the Commander',
+        ].join('\n'),
+      ].join('\n\n'),
+    );
+    // The Core's own text is the result; the Core was told what the Commander switched off.
+    expect(h.registry.get(id)!.result!.report).toBe('All Slots completed.');
+    const finalReport = h.engine
+      .callsFor('core', 'core')
+      .find((c) => coreCallName(c.prompt) === 'finalReport')!;
+    expect(coreCallInput(finalReport.prompt)).toMatchObject({ switchedOff: ['log'] });
+
+    // Run again in the Completed Mission tells the new end, once.
+    h.registry.runSideSlot(id, 'log');
+    await h.waitFor((es) => es.filter((e) => e.type === 'mission.completed').length === 2);
+    const again = h.events.filter((e) => e.type === 'mission.completed').at(-1)!;
+    const second = again.type === 'mission.completed' ? again.report : '';
+    expect(second.match(/## Side Slots after the report/g)).toHaveLength(1);
+    expect(second).toContain('- **log** (after "b"): done');
+  });
+
+  it('leaves the report of a Mission without Side Slots as the Core wrote it', async () => {
+    h = await harness([unit('a', [PASS])], [linear([{ name: 'a', unit: 'a' }])]);
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    const completed = h.events.find((e) => e.type === 'mission.completed')!;
+    expect(completed.type === 'mission.completed' && completed.report).toBe('All Slots completed.');
+  });
+
+  it('completes a Mission resumed after the report with the addendum', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs' }] }])],
+    );
+    h.engine.script('pilot', 'docs', [{ wait: new Promise(() => {}) }]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'mission.reported'));
+    await h.waitFor((es) => es.some((e) => e.type === 'side_slot.started'));
+    await h.registry.flush();
+    const restarted = new MissionRegistry({
+      home: h.home,
+      engine: h.engine,
+      host: h.host,
+      git: new RealGitClient(),
+    });
+    restarted.events.onAny((e) => h!.events.push(e));
+    await restarted.recoverInterrupted();
+    await h.registry.stop(id);
+    await restarted.resume(id);
+    await h.waitFor((es) => es.some((e) => e.type === 'mission.completed'));
+    const completed = h.events.find((e) => e.type === 'mission.completed')!;
+    expect(completed.type === 'mission.completed' && completed.report).toContain(
+      '- **docs** (after "a"): interrupted. Interrupted by a restart of the application',
+    );
+    await restarted.flush();
+  });
+});
+
+describe('Runner scenarios with steps and working', () => {
+  let h: Harness | undefined;
+  afterEach(() => cleanup(h));
+
+  const question: Question[] = [
+    {
+      question: 'Go on?',
+      header: 'Go',
+      options: [{ label: 'Yes', description: '' }],
+      multiSelect: false,
+    },
+  ];
+  const workingOf = (events: MissionEvent[]) =>
+    events.flatMap((e) => (e.type === 'mission.working' ? [e.working] : []));
+  const steps = (events: MissionEvent[], kind: string) =>
+    events.filter((e) => e.type === 'step.ended' && e.kind === kind);
+  /** A held step and the means to let it go. */
+  const gate = () => {
+    let open!: () => void;
+    const promise = new Promise<void>((resolve) => (open = resolve));
+    return { step: { wait: promise } as FakeStep, open };
+  };
+
+  it('tells that a linear Mission works, each of its steps, and that it stopped working before it completes', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('b', [PASS])],
+      [
+        linear([
+          { name: 'a', unit: 'a' },
+          { name: 'b', unit: 'b' },
+        ]),
+      ],
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    const types = h.types(id);
+    expect(types.slice(0, 2)).toEqual(['mission.started', 'mission.working']);
+    expect(workingOf(h.events)).toEqual([true, false]);
+    expect(steps(h.events, 'attempt').map((e) => (e as { slot: string }).slot)).toEqual(['a', 'b']);
+    expect(steps(h.events, 'core_call')).toHaveLength(h.engine.callsFor('core', 'core').length);
+    expect(steps(h.events, 'core_call').every((e) => (e as { slot: string }).slot === 'core')).toBe(
+      true,
+    );
+    expect(types.slice(-3)).toEqual(['mission.working', 'mission.state', 'mission.completed']);
+  });
+
+  it('counts a failed turn of a Pilot as a step', async () => {
+    h = await harness([unit('a', [PASS])], [linear([{ name: 'a', unit: 'a' }])]);
+    h.engine.script('pilot', 'a', (call) =>
+      call.index === 0 ? [{ error: 'network down' }] : [{ result: { output: 'a done' } }],
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'needs_attention');
+    expect(steps(h.events, 'attempt')).toHaveLength(1);
+    expect(workingOf(h.events)).toEqual([true, false]);
+    h.registry.retry(id);
+    await h.waitForState(id, 'completed');
+    expect(steps(h.events, 'attempt')).toHaveLength(2);
+    expect(workingOf(h.events)).toEqual([true, false, true, false]);
+  });
+
+  it('does not work while it waits for the Commander, and works again after the answer', async () => {
+    h = await harness(
+      [unit('a', [PASS], { mayAskCommander: true })],
+      [linear([{ name: 'a', unit: 'a' }])],
+    );
+    h.engine.script('pilot', 'a', [{ question }, { result: { output: 'a done' } }]);
+    const id = await h.start();
+    await h.waitForState(id, 'waiting_for_owner');
+    expect(workingOf(h.events)).toEqual([true, false]);
+    h.registry.answer(id, h.registry.get(id)!.pendingQuestion!.id, { 'Go on?': 'Yes' });
+    await h.waitForState(id, 'completed');
+    expect(workingOf(h.events)).toEqual([true, false, true, false]);
+  });
+
+  it('does not work while it waits for usage', async () => {
+    h = await harness([unit('a', [PASS])], [linear([{ name: 'a', unit: 'a' }])]);
+    h.engine.script('pilot', 'a', (call) =>
+      call.index === 0
+        ? [{ usageLimit: { resetsAt: new Date(Date.now() + 40).toISOString() } }]
+        : [{ result: { output: 'a done' } }],
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    expect(workingOf(h.events)).toEqual([true, false, true, false]);
+    // The wait is inside the Attempt: one step for both turns.
+    expect(steps(h.events, 'attempt')).toHaveLength(1);
+  });
+
+  it('stops working before it is Stopped, and works again after a Resume', async () => {
+    h = await harness([unit('a', [PASS])], [linear([{ name: 'a', unit: 'a' }])]);
+    const held = gate();
+    h.engine.script('pilot', 'a', (call) =>
+      call.index === 0
+        ? [{ text: 'busy' }, held.step, { result: { output: 'never' } }]
+        : [{ result: { output: 'a done' } }],
+    );
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'agent.text'));
+    await h.registry.stop(id);
+    held.open();
+    expect(workingOf(h.events)).toEqual([true, false]);
+    expect(h.types(id).slice(-3)).toEqual(['mission.state', 'mission.working', 'mission.stopped']);
+    await h.registry.resume(id);
+    await h.waitForState(id, 'completed');
+    expect(workingOf(h.events)).toEqual([true, false, true, false]);
+  });
+
+  it('keeps working while a Side Slot runs and the Mission waits for the Commander', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('b', [PASS], { mayAskCommander: true }), unit('docs')],
+      [
+        linear([
+          { name: 'a', unit: 'a', sideSlots: [{ unit: 'docs' }] },
+          { name: 'b', unit: 'b' },
+        ]),
+      ],
+    );
+    const held = gate();
+    h.engine.script('pilot', 'docs', [held.step, { result: { output: 'docs done' } }]);
+    h.engine.script('pilot', 'b', [{ question }, { result: { output: 'b done' } }]);
+    const id = await h.start();
+    await h.waitForState(id, 'waiting_for_owner');
+    expect(workingOf(h.events)).toEqual([true]);
+    held.open();
+    await h.waitFor((es) => es.some((e) => e.type === 'side_slot.ended'));
+    expect(workingOf(h.events)).toEqual([true, false]);
+    expect(steps(h.events, 'side_slot').map((e) => (e as { slot: string }).slot)).toEqual(['docs']);
+    h.registry.answer(id, h.registry.get(id)!.pendingQuestion!.id, { 'Go on?': 'Yes' });
+    await h.waitForState(id, 'completed');
+    expect(workingOf(h.events)).toEqual([true, false, true, false]);
+  });
+
+  it('does not work while a Side Slot asks the Commander after the report', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs', mayAskCommander: true }] }])],
+    );
+    h.engine.script('pilot', 'docs', [{ question }, { result: { output: 'docs done' } }]);
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'question.asked'));
+    await h.waitFor((es) => es.some((e) => e.type === 'mission.reported'));
+    await h.waitFor((es) => workingOf(es).at(-1) === false);
+    expect(h.registry.get(id)!.summary.state).toBe('running');
+    const before = workingOf(h.events).length;
+    h.registry.answer(id, h.registry.get(id)!.sideQuestions[0]!.id, { 'Go on?': 'Yes' });
+    await h.waitForState(id, 'completed');
+    expect(workingOf(h.events).slice(before)).toEqual([true, false]);
+    expect(h.types(id).at(-1)).toBe('mission.completed');
+  });
+
+  it('counts every Slot Question as a step of its Side Slot', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [
+        linear([
+          {
+            name: 'a',
+            unit: 'a',
+            memoryMode: 'persistent',
+            sideSlots: [{ unit: 'docs', slotQuestions: [{ slot: 'a', text: 'What was hard?' }] }],
+          },
+        ]),
+      ],
+    );
+    h.engine.script('pilot', 'a', (call) =>
+      call.prompt.startsWith(SLOT_QUESTION_FRAME)
+        ? [{ result: { output: 'Nothing.', handover: null } }]
+        : [{ result: { output: 'a output' } }],
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    expect(steps(h.events, 'slot_question').map((e) => (e as { slot: string }).slot)).toEqual([
+      'docs',
+    ]);
+    expect(steps(h.events, 'side_slot')).toHaveLength(1);
+  });
+});
+
+describe('Runner scenarios with the Usage', () => {
+  let h: Harness | undefined;
+  afterEach(() => {
+    h?.registry.dispose();
+    return cleanup(h);
+  });
+
+  const SETTLE_MS = 10;
+  const question: Question[] = [
+    {
+      question: 'Go on?',
+      header: 'Go',
+      options: [{ label: 'Yes', description: '' }],
+      multiSelect: false,
+    },
+  ];
+  /** A harness whose fake account grows with every result and whose settle reading comes soon. */
+  const metered = async (units: UnitFile[], assembly: AssemblyFile) => {
+    const made = await harness(units, [assembly], 'repository', {}, { usageSettleMs: SETTLE_MS });
+    made.engine.account.perResult = { current: 1, weekly: 0.5 };
+    return made;
+  };
+  /** The percents of the fake account's two windows. */
+  const account = (engine: FakeEngine) => {
+    const usage = engine.account.usage;
+    if (usage.kind !== 'windows') throw new Error('the fake account has no windows');
+    return usage;
+  };
+  /** Lets the account do something that is not the Mission's. */
+  const raise = (engine: FakeEngine, by: number) => {
+    account(engine).current.percent += by;
+    account(engine).weekly.percent += by;
+  };
+  /** Waits until the settle reading of a stretch that just ended is taken. */
+  const settle = () => new Promise((r) => setTimeout(r, SETTLE_MS * 6));
+  const usageOf = (harness: Harness, id: string) => harness.registry.get(id)!.summary.usage!;
+  const oneSlot = () => linear([{ name: 'a', unit: 'a' }]);
+
+  it('gives a linear Mission the growth of the account as its Usage, and tells it on the way', async () => {
+    h = await metered(
+      [unit('a', [PASS]), unit('b', [PASS])],
+      linear([
+        { name: 'a', unit: 'a' },
+        { name: 'b', unit: 'b' },
+      ]),
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'completed');
+    await settle();
+    const grown = account(h.engine);
+    expect(grown.current.percent).toBeGreaterThan(3);
+    expect(usageOf(h, id)).toEqual({
+      current: { percent: grown.current.percent, atLeast: false },
+      weekly: { percent: grown.weekly.percent, atLeast: false },
+      precision: 'fine',
+      otherMissions: [],
+    });
+    const told = h.events.flatMap((e) =>
+      e.type === 'usage.updated' ? [e.usage.current.percent] : [],
+    );
+    expect(told.length).toBeGreaterThan(2);
+    expect(told).toEqual([...told].sort((x, y) => x - y));
+    expect(told.at(-1)).toBe(grown.current.percent);
+  });
+
+  it('adds nothing for the time the Mission waits for the Commander', async () => {
+    h = await metered([unit('a', [PASS], { mayAskCommander: true })], oneSlot());
+    h.engine.script('pilot', 'a', [{ question }, { result: { output: 'a done' } }]);
+    const id = await h.start();
+    await h.waitForState(id, 'waiting_for_owner');
+    await settle();
+    raise(h.engine, 20);
+    h.registry.answer(id, h.registry.get(id)!.pendingQuestion!.id, { 'Go on?': 'Yes' });
+    await h.waitForState(id, 'completed');
+    await settle();
+    expect(usageOf(h, id).current.percent).toBe(account(h.engine).current.percent - 20);
+    expect(usageOf(h, id).weekly.percent).toBe(account(h.engine).weekly.percent - 20);
+    expect(usageOf(h, id).current.atLeast).toBe(false);
+  });
+
+  it('adds nothing for the time the Mission waits for usage', async () => {
+    h = await metered([unit('a', [PASS])], oneSlot());
+    h.engine.script('pilot', 'a', (call) =>
+      call.index === 0
+        ? [{ usageLimit: { resetsAt: new Date(Date.now() + SETTLE_MS * 12).toISOString() } }]
+        : [{ result: { output: 'a done' } }],
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'waiting_for_usage');
+    await settle();
+    raise(h.engine, 20);
+    await h.waitForState(id, 'completed');
+    await settle();
+    expect(usageOf(h, id).current.percent).toBe(account(h.engine).current.percent - 20);
+  });
+
+  it('adds nothing for the time the Mission is in Needs Attention', async () => {
+    h = await metered([unit('a', [PASS])], oneSlot());
+    h.engine.script('pilot', 'a', (call) =>
+      call.index === 0 ? [{ error: 'network down' }] : [{ result: { output: 'a done' } }],
+    );
+    const id = await h.start();
+    await h.waitForState(id, 'needs_attention');
+    await settle();
+    raise(h.engine, 20);
+    h.registry.retry(id);
+    await h.waitForState(id, 'completed');
+    await settle();
+    expect(usageOf(h, id).current.percent).toBe(account(h.engine).current.percent - 20);
+  });
+
+  it('adds nothing between a Stop and a Resume, and adds to what the Mission had', async () => {
+    h = await metered(
+      [unit('a', [PASS]), unit('b', [PASS])],
+      linear([
+        { name: 'a', unit: 'a' },
+        { name: 'b', unit: 'b' },
+      ]),
+    );
+    h.engine.script('pilot', 'b', (call) =>
+      call.index === 0
+        ? [{ text: 'busy' }, { wait: new Promise(() => {}) }]
+        : [{ result: { output: 'b done' } }],
+    );
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'agent.text' && e.slot === 'b'));
+    await h.registry.stop(id);
+    await settle();
+    const stopped = usageOf(h, id).current.percent;
+    expect(stopped).toBe(account(h.engine).current.percent);
+    expect(stopped).toBeGreaterThan(0);
+    raise(h.engine, 20);
+    const resumed = await h.registry.resume(id);
+    expect(resumed.usage!.current.percent).toBe(stopped);
+    await h.waitForState(id, 'completed');
+    await settle();
+    expect(usageOf(h, id).current.percent).toBe(account(h.engine).current.percent - 20);
+    expect(usageOf(h, id).current.percent).toBeGreaterThan(stopped);
+  });
+
+  it('keeps the Usage over a restart and adds to it after the Resume', async () => {
+    h = await metered(
+      [unit('a', [PASS]), unit('b', [PASS])],
+      linear([
+        { name: 'a', unit: 'a' },
+        { name: 'b', unit: 'b' },
+      ]),
+    );
+    h.engine.script('pilot', 'b', (call) =>
+      call.index === 0
+        ? [{ text: 'busy' }, { wait: new Promise(() => {}) }]
+        : [{ result: { output: 'b done' } }],
+    );
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'agent.text' && e.slot === 'b'));
+    await h.registry.stop(id);
+    await settle();
+    const stopped = usageOf(h, id);
+    await h.registry.flush();
+
+    const restarted = new MissionRegistry({
+      home: h.home,
+      engine: h.engine,
+      host: h.host,
+      git: new RealGitClient(),
+      usageSettleMs: SETTLE_MS,
+    });
+    restarted.events.onAny((e) => h!.events.push(e));
+    const [recovered] = await restarted.recoverInterrupted();
+    expect(recovered!.usage).toEqual(stopped);
+    raise(h.engine, 20);
+    await restarted.resume(id);
+    await h.waitForState(id, 'completed');
+    await settle();
+    restarted.dispose();
+    expect(restarted.get(id)!.summary.usage!.current.percent).toBe(
+      account(h.engine).current.percent - 20,
+    );
+  });
+
+  it.each([
+    [
+      'rejects',
+      (engine: FakeEngine) => {
+        engine.readAccountUsage = () => Promise.reject(new Error('spawn failed'));
+      },
+      'spawn failed',
+    ],
+    [
+      'answers unknown',
+      (engine: FakeEngine) => {
+        engine.account.usage = { kind: 'unknown', reason: 'the reading timed out', readAt: '' };
+      },
+      'the reading timed out',
+    ],
+    [
+      'has no Usage Windows',
+      (engine: FakeEngine) => {
+        engine.account.usage = { kind: 'no_windows', readAt: '' };
+      },
+      NO_USAGE_WINDOWS_REASON,
+    ],
+  ])(
+    'completes a Mission all the same when the account %s',
+    async (_name, breakAccount, reason) => {
+      h = await metered([unit('a', [PASS])], oneSlot());
+      breakAccount(h.engine);
+      const id = await h.start();
+      await h.waitForState(id, 'completed');
+      await settle();
+      expect(h.types(id)).not.toContain('agent.error');
+      expect(h.registry.get(id)!.result?.report).toBe('All Slots completed.');
+      expect(usageOf(h, id)).toMatchObject({
+        current: { percent: 0 },
+        weekly: { percent: 0 },
+        unknown: reason,
+      });
+    },
+  );
+
+  it('keeps adding while a Side Slot works and the Mission waits for the Commander', async () => {
+    h = await metered(
+      [unit('a', [PASS]), unit('b', [PASS], { mayAskCommander: true }), unit('docs')],
+      linear([
+        { name: 'a', unit: 'a', sideSlots: [{ unit: 'docs' }] },
+        { name: 'b', unit: 'b' },
+      ]),
+    );
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => (open = resolve));
+    h.engine.script('pilot', 'docs', [{ wait: held }, { result: { output: 'docs done' } }]);
+    h.engine.script('pilot', 'b', [{ question }, { result: { output: 'b done' } }]);
+    const id = await h.start();
+    await h.waitForState(id, 'waiting_for_owner');
+    const waiting = account(h.engine).current.percent;
+    open();
+    await h.waitFor((es) => es.some((e) => e.type === 'side_slot.ended'));
+    await settle();
+    expect(account(h.engine).current.percent).toBe(waiting + 1);
+    expect(usageOf(h, id).current.percent).toBe(waiting + 1);
+    h.registry.answer(id, h.registry.get(id)!.pendingQuestion!.id, { 'Go on?': 'Yes' });
+    await h.waitForState(id, 'completed');
+    await settle();
+    expect(usageOf(h, id).current.percent).toBe(account(h.engine).current.percent);
+  });
+
+  it('names a Mission that worked at the same time', async () => {
+    h = await metered([unit('a', [PASS])], oneSlot());
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => (open = resolve));
+    h.engine.script('pilot', 'a', [{ wait: held }, { result: { output: 'a done' } }]);
+    const first = await h.start();
+    const worktree = join(h.repo.root, 'wt');
+    await h.repo.git(['worktree', 'add', '-q', '-b', 'feature/wt', worktree]);
+    const second = await h.start('feature', { checkoutPath: worktree });
+    await h.waitFor((es) => es.filter((e) => e.type === 'slot.started').length === 2);
+    open();
+    await h.waitForState(first, 'completed');
+    await h.waitForState(second, 'completed');
+    await settle();
+    expect(usageOf(h, first).otherMissions).toEqual([second]);
+    expect(usageOf(h, second).otherMissions).toEqual([first]);
+  });
+});
+
+describe('The final report', () => {
+  let h: Harness | undefined;
+  afterEach(() => cleanup(h));
+
+  it('is written by a Core that is given no price and is told to write none', async () => {
+    h = await harness(
+      [unit('a', [PASS]), unit('docs')],
+      [linear([{ name: 'a', unit: 'a', sideSlots: [{ unit: 'docs' }] }])],
+    );
+    let open!: () => void;
+    const held = new Promise<void>((resolve) => (open = resolve));
+    // The Side Slot has ended before the report, so its record goes to the Core.
+    h.engine.script('core', 'core', (call) =>
+      coreCallName(call.prompt) === 'finalReport'
+        ? [{ wait: held }, { result: { structured: { report: 'Done.' } } }]
+        : defaultCoreScript(call),
+    );
+    const id = await h.start();
+    await h.waitFor((es) => es.some((e) => e.type === 'side_slot.ended'));
+    open();
+    await h.waitForState(id, 'completed');
+    const prompt = h.engine
+      .callsFor('core', 'core')
+      .find((c) => coreCallName(c.prompt) === 'finalReport')!.prompt;
+    const input = coreCallInput(prompt) as { slots: object[]; sideSlots: object[] };
+    expect(input.slots.length).toBeGreaterThan(0);
+    expect(input.sideSlots).toHaveLength(1);
+    expect(JSON.stringify(input)).not.toMatch(/"cost"|usd|inputTokens|outputTokens/);
+    expect(prompt).toContain('Write no costs, prices, token counts or usage numbers');
+    expect(prompt).not.toContain('and costs');
   });
 });

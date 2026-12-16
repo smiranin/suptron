@@ -19,19 +19,32 @@ const TONES: Record<MissionState, StatusTone> = {
   completed: 'success',
 };
 
+/** The label of a Running Mission whose Side Slot waits for the Commander's answer. */
+const SIDE_SLOT_ASKING_LABEL = 'Running · a Side Slot waits for you';
+
+/**
+ * The state of a Mission as a badge. A Running Mission with `sideSlotAsking` says that a Side
+ * Slot waits for the Commander's answer, in the tone of a Mission that waits.
+ */
 export function StateBadge({
   state,
   note,
+  sideSlotAsking = false,
   appearance = 'pill',
 }: {
   state: MissionState;
   note?: 'interrupted';
+  sideSlotAsking?: boolean;
   appearance?: 'plain' | 'pill';
 }) {
-  const label =
-    note === 'interrupted' ? `${STATE_LABELS[state]} · interrupted` : STATE_LABELS[state];
+  const asking = sideSlotAsking && state === 'running';
+  const label = asking
+    ? SIDE_SLOT_ASKING_LABEL
+    : note === 'interrupted'
+      ? `${STATE_LABELS[state]} · interrupted`
+      : STATE_LABELS[state];
   return (
-    <StatusBadge tone={TONES[state]} appearance={appearance}>
+    <StatusBadge tone={asking ? 'warning' : TONES[state]} appearance={appearance}>
       {label}
     </StatusBadge>
   );

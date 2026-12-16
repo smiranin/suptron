@@ -31,7 +31,14 @@ describe('Remote: Missions screen', () => {
     expect(running).toHaveTextContent('Running');
     expect(within(running).getByTestId('mission-origin')).toHaveTextContent('my-app / feature');
     expect(within(running).getByTestId('current-slot')).toHaveTextContent('Slot: implementer');
-    expect(within(running).getByTestId('cost-label')).toHaveTextContent('$0.420');
+    expect(within(running).getByTestId('usage-label')).toHaveTextContent(
+      'current +9.6% · weekly +4.8%',
+    );
+    const strip = await screen.findByTestId('account-usage');
+    expect(strip).toHaveTextContent(
+      /Account: current 30\.1% · resets .+ · weekly 13\.3% · resets .+·read /,
+    );
+    expect(screenOfMissions).not.toHaveTextContent('$');
     expect(within(running).getByRole('time')).toBeInTheDocument();
     expect(within(running).getByRole('link')).toHaveAttribute('href', '/missions/m-running');
 

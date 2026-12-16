@@ -10,8 +10,9 @@ import type {
 import { SideSlotView } from '../../features/missions/panel/SideSlotView';
 import { TranscriptView } from '../../features/missions/panel/TranscriptView';
 import { useRemoteNavigate } from '../navigation';
+import { AnswerForm } from './AnswerForm';
 import { CorePanel } from './CorePanel';
-import { SlotPanel } from './SlotPanel';
+import { ActionArea, SlotPanel } from './SlotPanel';
 
 /** The name of what a panel shows, for its top bar. */
 export function panelTitle(selection: PanelSelection): string {
@@ -81,7 +82,21 @@ export function MissionPanel({
           dispatch={dispatch}
         />
       ) : selection.kind === 'sideSlot' ? (
-        <SideSlotView state={state} name={selection.name} dispatch={dispatch} />
+        <SideSlotView
+          state={state}
+          name={selection.name}
+          dispatch={dispatch}
+          renderQuestion={(question) => (
+            <ActionArea>
+              <AnswerForm
+                key={question.id}
+                missionId={state.summary.id}
+                questionId={question.id}
+                questions={question.questions}
+              />
+            </ActionArea>
+          )}
+        />
       ) : (
         <CorePanel state={state} dispatch={dispatch} />
       )}

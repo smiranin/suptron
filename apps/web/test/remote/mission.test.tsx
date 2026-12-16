@@ -8,6 +8,7 @@ import {
   completedDetail,
   interruptedDetail,
   runningDetail,
+  sideQuestionDetail,
   stoppedDetail,
   waitingDetail,
 } from '../fixtures/missions';
@@ -76,7 +77,17 @@ describe('Remote: Mission screen', () => {
     expect(header).toHaveTextContent('Running');
     expect(header).toHaveTextContent('my-app / feature');
     expect(within(header).getByTestId('mission-position')).toHaveTextContent('Slot 2 of 6');
-    expect(within(header).getByTestId('cost-label')).toHaveTextContent('$0.420');
+    expect(within(header).getByTestId('usage-label')).toHaveTextContent(
+      'current +9.6% · weekly +4.8%',
+    );
+    expect(within(screen.getByTestId('core-row')).getByTestId('share-label')).toHaveTextContent(
+      'Share 0.0%',
+    );
+    const implementerRow = screen
+      .getAllByTestId('slot-row')
+      .find((row) => row.dataset.slot === 'implementer')!;
+    expect(within(implementerRow).getByTestId('share-label')).toHaveTextContent('Share 71.4%');
+    expect(document.body).not.toHaveTextContent('$');
     expect(document.title).toBe('feature · my-task · Suptron');
     expect(screen.queryByTestId('signal-card')).toBeNull();
 
@@ -413,6 +424,34 @@ describe('Remote: answering and Retry', () => {
     expect(home.requestsTo('POST', '/api/missions/m-waiting/answer')[0]!.body).toEqual({
       questionId: 'q-1',
       answers: { 'Which database?': 'SQLite', 'Which framework?': 'Hono' },
+    });
+    await waitFor(() => expect(screen.queryByTestId('answer-form')).toBeNull());
+  });
+
+  it("leads from the card to a Side Slot's question and answers it while the Mission runs", async () => {
+    const home = useFakeHome();
+    home.seedMissions(sideQuestionDetail());
+    const user = userEvent.setup();
+    renderRemote('/missions/m-running', home.live);
+    await missionScreen();
+    expect(screen.getByTestId('mission-header')).toHaveTextContent(
+      'Running · a Side Slot waits for you',
+    );
+    const card = screen.getByTestId('signal-card');
+    expect(card).toHaveTextContent('Side Slot docs waits for your answer');
+    await user.click(card);
+    const panel = await screen.findByTestId('mission-panel');
+    expect(panel).toHaveAttribute('data-panel', 'sideSlot');
+    const form = within(panel).getByTestId('answer-form');
+    expect(form).toHaveTextContent('Write the proposed additions to the notes?');
+    await user.click(within(form).getByRole('radio', { name: /Skip/ }));
+    await user.click(within(form).getByRole('button', { name: /Send/ }));
+    await waitFor(() =>
+      expect(home.requestsTo('POST', '/api/missions/m-running/answer')).toHaveLength(1),
+    );
+    expect(home.requestsTo('POST', '/api/missions/m-running/answer')[0]!.body).toEqual({
+      questionId: 'sq-1',
+      answers: { 'Write the proposed additions to the notes?': 'Skip' },
     });
     await waitFor(() => expect(screen.queryByTestId('answer-form')).toBeNull());
   });

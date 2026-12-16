@@ -8,6 +8,7 @@ import type { ReadyMissionState } from '../../features/missions/model';
 /** What stands under the header of a Mission: the one thing the Commander should know first. */
 export type Signal =
   | { kind: 'question'; slot: string }
+  | { kind: 'sideQuestion'; sideSlot: string }
   | { kind: 'attention'; slot: string; cause: NeedsAttentionCause }
   | { kind: 'stopped'; interrupted: boolean; resumable: boolean; slot: string | null }
   | { kind: 'usage'; resetsAt: string | null; slot: string | null }
@@ -19,8 +20,22 @@ function lastSlot(state: ReadyMissionState): string | null {
   return slot === CORE_SLOT_NAME ? null : slot;
 }
 
-/** What stands under the header of a Mission; null while it simply runs. */
+/**
+ * What stands under the header of a Mission; null while it simply runs. A Side Slot that waits
+ * for the Commander's answer is told when the Mission has nothing stronger to tell: while it
+ * runs or waits for usage.
+ */
 export function signalOf(state: ReadyMissionState): Signal | null {
+  const own = missionSignal(state);
+  const asking = state.sideQuestions[0];
+  if (asking && (own === null || own.kind === 'usage')) {
+    return { kind: 'sideQuestion', sideSlot: asking.slot };
+  }
+  return own;
+}
+
+/** The signal of the Mission's own state; null while it simply runs. */
+function missionSignal(state: ReadyMissionState): Signal | null {
   const { summary } = state;
   switch (summary.state) {
     case 'waiting_for_owner':

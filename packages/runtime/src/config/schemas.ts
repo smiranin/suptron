@@ -197,9 +197,17 @@ export const subPilotFileSchema = z.strictObject({
 });
 
 /**
+ * A question put to the Pilot of a named Slot, in that Slot's kept session, right before a Side
+ * Slot starts. An empty Slot name or text passes here, so that the editor can hold a draft; the
+ * validator reports it.
+ */
+export const slotQuestionFileSchema = z.strictObject({ slot: z.string(), text: z.string() });
+
+/**
  * A Unit started beside the ordered list each time its Slot is done. Strict: a Side Slot has no
- * Done Condition, Loop, Exit Point, Memory Mode, questions or Side Slots, and a file that gives
- * it one is refused. Its name defaults to the Unit's name.
+ * Done Condition, Loop, Exit Point, Memory Mode or Side Slots, and a file that gives it one is
+ * refused. Its name defaults to the Unit's name. It may carry Slot Questions, and may ask the
+ * Commander only when flagged here: it never takes the flag of its Unit.
  */
 export const sideSlotFileSchema = z.strictObject({
   name: nameSchema.optional(),
@@ -207,7 +215,9 @@ export const sideSlotFileSchema = z.strictObject({
   model: z.string().min(1).optional(),
   rules: z.string().optional(),
   instructions: z.string().optional(),
+  mayAskCommander: z.boolean().optional(),
   context: slotContextSchema.optional(),
+  slotQuestions: z.array(slotQuestionFileSchema).optional(),
   subPilots: z.array(subPilotFileSchema).optional(),
 });
 
@@ -238,6 +248,7 @@ export const slotFileSchema = z.object({
 export type SlotFile = z.infer<typeof slotFileSchema>;
 export type SubPilotFile = z.infer<typeof subPilotFileSchema>;
 export type SideSlotFile = z.infer<typeof sideSlotFileSchema>;
+export type SlotQuestionFile = z.infer<typeof slotQuestionFileSchema>;
 
 export const assemblyFileSchema = z.object({
   name: nameSchema,

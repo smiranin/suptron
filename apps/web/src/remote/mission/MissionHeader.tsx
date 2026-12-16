@@ -5,8 +5,8 @@ import { ChevronLeft, CircleStop, Ellipsis, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { missionsApi } from '../../api/missions';
 import { ConfirmDialog } from '../../components/confirm-dialog';
-import { CostLabel } from '../../components/cost-label';
 import { StateBadge } from '../../components/state-badge';
+import { UsageLabel } from '../../components/usage-label';
 import { taskName, type ReadyMissionState } from '../../features/missions/model';
 import type { MissionPicture } from '../../features/missions/picture';
 import { RemoteLink, useRemoteNavigate } from '../navigation';
@@ -25,7 +25,7 @@ function reasonOf(error: unknown): string {
 }
 
 /**
- * The top of the Mission screen: title, state, position, cost so far, and a menu holding Stop
+ * The top of the Mission screen: title, state, position, Usage so far, and a menu holding Stop
  * (while the Mission is not over, after a confirmation) and Dismiss (when it is over). The menu
  * keeps both out of the way of a scrolling thumb.
  */
@@ -96,14 +96,18 @@ export function MissionHeader({
         <h1 className="m-0 min-w-0 text-xl font-bold tracking-[-0.03em] break-words">
           {taskName(summary)}
         </h1>
-        <StateBadge state={summary.state} note={summary.note} />
+        <StateBadge
+          state={summary.state}
+          note={summary.note}
+          sideSlotAsking={summary.sideSlotsAsking !== undefined}
+        />
       </div>
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <span className="break-all">
           {summary.projectName} / {summary.assemblyName}
         </span>
         <span data-testid="mission-position">{positionOf(picture)}</span>
-        <CostLabel cost={summary.cost} />
+        <UsageLabel usage={summary.usage} />
       </div>
       <ConfirmDialog
         open={confirmStop}

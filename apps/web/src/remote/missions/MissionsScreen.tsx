@@ -1,10 +1,11 @@
 import type { MissionSummary } from '@suptron/runtime/browser';
 import { Button } from '@suptron/ui/components/button';
 import { ChevronRight, Plus, Rocket } from 'lucide-react';
-import { CostLabel } from '../../components/cost-label';
+import { AccountUsageStrip } from '../../components/account-usage-strip';
 import { EmptyState } from '../../components/page';
 import { RelativeTime } from '../../components/relative-time';
 import { StateBadge } from '../../components/state-badge';
+import { UsageLabel } from '../../components/usage-label';
 import { useMissionGroups, usePageTitle } from '../../features/missions/MissionsProvider';
 import { taskName } from '../../features/missions/model';
 import { RemoteLink } from '../navigation';
@@ -14,7 +15,7 @@ function underWay(mission: MissionSummary): boolean {
   return mission.state !== 'completed' && mission.state !== 'stopped';
 }
 
-/** One Mission as a link to its screen: title, state, where it stands, cost and start. */
+/** One Mission as a link to its screen: title, state, where it stands, Usage and start. */
 function MissionRow({ mission }: { mission: MissionSummary }) {
   return (
     <li data-testid="mission-row" data-mission={mission.id}>
@@ -28,7 +29,11 @@ function MissionRow({ mission }: { mission: MissionSummary }) {
             <span className="text-foreground min-w-0 font-semibold break-words">
               {taskName(mission)}
             </span>
-            <StateBadge state={mission.state} note={mission.note} />
+            <StateBadge
+              state={mission.state}
+              note={mission.note}
+              sideSlotAsking={mission.sideSlotsAsking !== undefined}
+            />
           </span>
           <span className="text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span className="break-all" data-testid="mission-origin">
@@ -37,7 +42,7 @@ function MissionRow({ mission }: { mission: MissionSummary }) {
             {underWay(mission) && mission.currentSlot && (
               <span data-testid="current-slot">Slot: {mission.currentSlot}</span>
             )}
-            <CostLabel cost={mission.cost} />
+            <UsageLabel usage={mission.usage} />
             <RelativeTime iso={mission.startedAt} />
           </span>
         </span>
@@ -82,6 +87,7 @@ export function MissionsScreen() {
         <h1 className="m-0 text-2xl font-bold tracking-[-0.03em]">Missions</h1>
         {total > 0 && startButton}
       </header>
+      <AccountUsageStrip />
       {total === 0 ? (
         <EmptyState
           icon={Rocket}

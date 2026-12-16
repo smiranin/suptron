@@ -8,6 +8,7 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
+  AccountUsage,
   AgentEvent,
   AgentHandle,
   AgentSpec,
@@ -18,7 +19,8 @@ import type {
   Question,
   SystemTextSpec,
 } from '@suptron/runtime';
-import { AsyncQueue, Deferred, withTimeout } from './async-queue.js';
+import { accountUsageOf } from './account-usage.js';
+import { AsyncQueue, Deferred, TimeoutError, withTimeout } from './async-queue.js';
 import { ActivityThrottle } from './activity.js';
 import { sdkMessageToEvents } from './events.js';
 import { lawsHooks } from './hooks.js';
@@ -130,6 +132,15 @@ export const CORE_TOOLS: readonly string[] = ['Read', 'Glob', 'Grep'];
 const CORE_MAX_TURNS = 40;
 const HEALTH_TIMEOUT_MS = 60_000;
 const MODELS_TIMEOUT_MS = 20_000;
+const USAGE_TIMEOUT_MS = 15_000;
+
+/** Why the account could not be read when the SDK has no usage call. */
+export const USAGE_CALL_MISSING_REASON = "the Engine cannot read the account's usage";
+/** Why the account could not be read when the usage call gave no answer in time. */
+export const USAGE_TIMED_OUT_REASON = 'the reading timed out';
+
+/** The SDK's experimental usage call; its name may change with any release of the SDK. */
+const USAGE_METHOD = 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET';
 
 export interface ClaudeEngineOptions {
   /** Passed through to the SDK; the bundled binary is used when omitted. */
@@ -355,9 +366,11 @@ export class ClaudeEngine implements Engine {
     };
   }
 
-  async listModels(): Promise<ModelInfo[]> {
-    const abort = new AbortController();
-    // A prompt that never arrives: the query only has to initialise to answer supportedModels().
+  /**
+   * A query no model is asked in: its prompt never arrives, so it only initialises and answers
+   * control calls. It lives until `abort` is aborted.
+   */
+  private silentQuery(abort: AbortController): Query {
     const silent: AsyncIterable<SDKUserMessage> = {
       [Symbol.asyncIterator]: () => ({
         next: () =>
@@ -366,13 +379,14 @@ export class ClaudeEngine implements Engine {
           ),
       }),
     };
+    return query({ prompt: silent, options: { ...this.baseOptions(abort), maxTurns: 1 } });
+  }
+
+  async listModels(): Promise<ModelInfo[]> {
+    const abort = new AbortController();
     try {
-      const active = query({
-        prompt: silent,
-        options: { ...this.baseOptions(abort), maxTurns: 1 },
-      });
       const models = await withTimeout(
-        active.supportedModels(),
+        this.silentQuery(abort).supportedModels(),
         MODELS_TIMEOUT_MS,
         'supportedModels',
       );
@@ -380,6 +394,36 @@ export class ClaudeEngine implements Engine {
       return offered.length > 0 ? offered : FALLBACK_MODELS;
     } catch {
       return FALLBACK_MODELS;
+    } finally {
+      abort.abort();
+    }
+  }
+
+  /**
+   * Reads the account's Usage Windows by the SDK's experimental usage call, in a query of its
+   * own: a second call in one query repeats the first answer. Whatever goes wrong is the kind
+   * 'unknown' with its reason.
+   */
+  async readAccountUsage(): Promise<AccountUsage> {
+    const abort = new AbortController();
+    const unknown = (reason: string): AccountUsage => ({
+      kind: 'unknown',
+      reason,
+      readAt: new Date().toISOString(),
+    });
+    try {
+      const active = this.silentQuery(abort);
+      // Read by name from a loose shape: the SDK may drop or rename the call.
+      const call = (active as unknown as Record<string, unknown>)[USAGE_METHOD];
+      if (typeof call !== 'function') return unknown(USAGE_CALL_MISSING_REASON);
+      const response: unknown = await withTimeout(
+        Promise.resolve(call.call(active, { skipBehaviors: true }) as unknown),
+        USAGE_TIMEOUT_MS,
+        'usage',
+      );
+      return accountUsageOf(response, new Date());
+    } catch (error) {
+      return unknown(error instanceof TimeoutError ? USAGE_TIMED_OUT_REASON : errorMessage(error));
     } finally {
       abort.abort();
     }

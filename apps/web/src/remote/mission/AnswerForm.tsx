@@ -7,7 +7,7 @@ import { RadioGroup, RadioGroupItem } from '@suptron/ui/components/radio-group';
 import { ChevronLeft, ChevronRight, Send } from 'lucide-react';
 import { useState } from 'react';
 import { missionsApi } from '../../api/missions';
-import { answersOf, type Draft } from '../../features/missions/panel/QuestionTab';
+import { answersOf, type Draft } from '../../features/missions/panel/QuestionForm';
 
 const EMPTY_DRAFT: Draft = { chosen: [], other: '' };
 

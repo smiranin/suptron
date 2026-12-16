@@ -1,5 +1,5 @@
-import type { MissionEvent, MissionSummary } from '@suptron/runtime/browser';
-import { withState } from './mission-reducer';
+import type { AccountUsage, MissionEvent, MissionSummary } from '@suptron/runtime/browser';
+import { withSideSlotAsking, withState } from './mission-reducer';
 import type { MissionsListState } from './types';
 
 export const initialMissionsListState: MissionsListState = {
@@ -13,6 +13,14 @@ export function replaceMissions(
   list: MissionSummary[],
 ): MissionsListState {
   return { ...state, loaded: true, missions: Object.fromEntries(list.map((m) => [m.id, m])) };
+}
+
+/** Takes a new reading of the account's Usage Windows. */
+export function setAccountUsage(
+  state: MissionsListState,
+  account: AccountUsage,
+): MissionsListState {
+  return { ...state, account };
 }
 
 /** The only place the Missions list changes from events. */
@@ -39,8 +47,21 @@ export function applyMissionsListEvent(
     case 'cost.updated':
       next = { ...current, cost: { ...event.missionTotal, estimated: true } };
       break;
+    case 'usage.updated':
+      next = { ...current, usage: event.usage };
+      break;
     case 'slot.started':
       next = { ...current, currentSlot: event.slot };
+      break;
+    case 'question.asked':
+    case 'question.answered':
+      // A Slot's question shows in the list through `mission.state`; a Side Slot's only here.
+      if (event.sideSlotOf === undefined) return state;
+      next = withSideSlotAsking(current, event.slot, event.type === 'question.asked');
+      break;
+    case 'side_slot.ended':
+      if (!current.sideSlotsAsking?.includes(event.slot)) return state;
+      next = withSideSlotAsking(current, event.slot, false);
       break;
     case 'mission.completed':
       next = {

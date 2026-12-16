@@ -12,7 +12,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { CostLabel } from '../../components/cost-label';
+import { ShareLabel } from '../../components/share-label';
 import { STATE_LABELS } from '../../components/state-badge';
 import type {
   PanelSelection,
@@ -50,6 +50,7 @@ const SIDE_SLOT_LABELS: Record<SideSlotPiece['status'], string> = {
   done: 'done',
   failed: 'failed',
   interrupted: 'interrupted',
+  skipped: 'skipped',
 };
 
 /** The small facts of a Slot that the list shows on every row. */
@@ -78,6 +79,7 @@ function SlotFacts({ slot }: { slot: SlotPiece }) {
         <Flag aria-hidden="true" className="size-3" /> Exit Point
       </span>,
     );
+  if (slot.share !== undefined) facts.push(<ShareLabel key="share" share={slot.share} />);
   if (facts.length === 0) return null;
   return (
     <span className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
@@ -86,7 +88,7 @@ function SlotFacts({ slot }: { slot: SlotPiece }) {
   );
 }
 
-/** The marker of a Slot that waits for the Commander or needs attention. */
+/** The marker of a Slot or Side Slot that waits for the Commander, or of a Slot that needs attention. */
 function Marker({ marker }: { marker: SlotPiece['marker'] }) {
   if (marker === 'waiting')
     return (
@@ -173,8 +175,11 @@ function CurrentSlotDetail({
           data-testid="side-slot-row"
         >
           <span className="text-muted-foreground">↳</span>
-          <span className="min-w-0 flex-1 break-words">
-            {side.name} <span className="text-muted-foreground text-xs">(Side Slot)</span>
+          <span className="flex min-w-0 flex-1 items-center gap-2 break-words">
+            <span>
+              {side.name} <span className="text-muted-foreground text-xs">(Side Slot)</span>
+            </span>
+            <Marker marker={side.marker} />
           </span>
           <span className="text-muted-foreground text-xs">{SIDE_SLOT_LABELS[side.status]}</span>
         </Row>
@@ -250,7 +255,7 @@ export function AssemblyList({
             <span className="min-w-0 flex-1 font-medium">Core</span>
             <span className="text-muted-foreground flex items-center gap-2 text-xs">
               {STATE_LABELS[picture.core.state]}
-              <CostLabel cost={picture.core.cost} />
+              <ShareLabel share={picture.core.share} />
             </span>
           </Row>
         </li>

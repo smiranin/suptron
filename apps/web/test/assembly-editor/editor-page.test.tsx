@@ -425,6 +425,66 @@ describe('Assembly editor: inspector', () => {
     });
   });
 
+  it('edits the Slot Questions and the flag of a Side Slot, blocking Save while one cannot be answered', async () => {
+    const { user, home } = await openEditor();
+    const inspector = await select('tester');
+    await user.click(within(inspector).getByRole('tab', { name: 'Attached' }));
+    await user.click(within(inspector).getByRole('button', { name: /Add Side Slot/ }));
+    await user.click(
+      within(await screen.findByTestId('unit-picker')).getByRole('button', { name: /^analyst/ }),
+    );
+    const side = within(inspector).getByRole('group', { name: 'Side Slot analyst-2' });
+    const addQuestion = () =>
+      user.click(within(side).getByRole('button', { name: /Add Slot Question/ }));
+    const pickSlot = async (index: number, slot: string) => {
+      await user.click(
+        within(side).getByRole('combobox', {
+          name: `Slot asked: Slot Question ${index} of analyst-2`,
+        }),
+      );
+      await user.click(await screen.findByRole('option', { name: slot }));
+    };
+    const text = (index: number) =>
+      within(side).getByRole('textbox', { name: `Text: Slot Question ${index} of analyst-2` });
+
+    // A new question asks the parent Slot, here a fresh one, and has no text yet.
+    await addQuestion();
+    const issues = within(inspector).getByTestId('inspector-issues');
+    expect(issues).toHaveTextContent(/names "tester", whose Memory Mode is fresh/);
+    expect(issues).toHaveTextContent(/has no text/);
+    expect(screen.getByTestId('save-button')).toBeDisabled();
+
+    await pickSlot(1, 'implementer');
+    await user.type(text(1), 'What was missing?');
+    await addQuestion();
+    await pickSlot(2, 'analyst');
+    await user.type(text(2), 'Which decisions?');
+    await addQuestion();
+    await user.click(
+      within(side).getByRole('button', { name: 'Move Slot Question 2 of analyst-2 up' }),
+    );
+    await user.click(
+      within(side).getByRole('button', { name: 'Remove Slot Question 3 of analyst-2' }),
+    );
+    await user.click(
+      within(side).getByRole('switch', { name: 'May ask the Commander: analyst-2' }),
+    );
+    await waitFor(() => expect(screen.getByTestId('save-button')).toBeEnabled());
+
+    const request = await save(home, user);
+    expect((request.body as AssemblyFile).slots[3]!.sideSlots).toEqual([
+      {
+        name: 'analyst-2',
+        unit: 'analyst',
+        mayAskCommander: true,
+        slotQuestions: [
+          { slot: 'analyst', text: 'Which decisions?' },
+          { slot: 'implementer', text: 'What was missing?' },
+        ],
+      },
+    ]);
+  });
+
   it('draws plates outside the ring and opens the row of a clicked plate', async () => {
     const doc = primaryAssembly();
     doc.slots[3] = {

@@ -177,4 +177,41 @@ describe('TranscriptStore', () => {
       { kind: 'note', text: 'The Core accepted this Slot with open points: The gap is minor.' },
     ]);
   });
+
+  it("files Slot Questions and their answers in the Side Slot's section", () => {
+    const store = new TranscriptStore();
+    store.apply(ev('slot.started', { slot: 'a', attempt: 1 }));
+    store.apply(ev('side_slot.started', { slot: 'docs', parent: 'a', attempt: 1 }));
+    store.apply(ev('slot.started', { slot: 'b', attempt: 1 }));
+    store.apply(ev('slot_question.asked', { slot: 'docs', asked: 'a', text: 'What was missing?' }));
+    store.apply(
+      ev('slot_question.answered', { slot: 'docs', asked: 'a', answer: 'The glossary.' }),
+    );
+    store.apply(
+      ev('side_slot.ended', {
+        slot: 'docs',
+        parent: 'a',
+        attempt: 1,
+        status: 'skipped',
+        note: 'No answer from the Pilot of "a": gone',
+      }),
+    );
+    // switched off: no run, no section, nothing filed elsewhere
+    store.apply(
+      ev('side_slot.ended', {
+        slot: 'log',
+        parent: 'a',
+        attempt: 0,
+        status: 'skipped',
+        note: 'Switched off by the Commander',
+      }),
+    );
+    const [, docs, b] = store.sections(m);
+    expect(docs!.entries).toMatchObject([
+      { kind: 'slot_question', asked: 'a', text: 'What was missing?' },
+      { kind: 'slot_answer', asked: 'a', answer: 'The glossary.' },
+      { kind: 'note', text: 'The Side Slot was skipped. No answer from the Pilot of "a": gone' },
+    ]);
+    expect(b!.entries).toEqual([]);
+  });
 });

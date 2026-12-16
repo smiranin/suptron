@@ -7,10 +7,11 @@ import type {
   MissionSummary,
   NeedsAttentionCause,
   Resolution,
-  SideSlotStatus,
+  SideSlotEnding,
   SlotRecord,
 } from '../domain/mission.js';
 import type { AgentMarker, Answers, Question } from '../domain/transcript.js';
+import type { MissionUsage } from '../domain/usage.js';
 
 /** What the agent is doing between two transcript entries; `detail` names the tool when `phase` is 'tool'. */
 export type ActivityPhase = 'thinking' | 'writing' | 'tool';
@@ -156,6 +157,8 @@ export type MissionEvent =
       slot: string;
       questionId: string;
       questions: Question[];
+      /** The parent Slot, present when a Side Slot (`slot`) asks: the Mission does not wait. */
+      sideSlotOf?: string;
     }
   | {
       type: 'question.answered';
@@ -164,6 +167,8 @@ export type MissionEvent =
       slot: string;
       questionId: string;
       answers: Answers;
+      /** The parent Slot, present when the answer is a Side Slot's (`slot`). */
+      sideSlotOf?: string;
     }
   | {
       type: 'cost.updated';
@@ -173,6 +178,25 @@ export type MissionEvent =
       cost: Cost;
       missionTotal: Cost;
     }
+  /**
+   * A step of the Mission's work has ended, whatever its outcome: an Attempt, a call of the Core,
+   * a run of a Side Slot or a Slot Question. `slot` is the Slot, the Side Slot, or `core`.
+   * Ephemeral, like `agent.activity`.
+   */
+  | {
+      type: 'step.ended';
+      missionId: string;
+      seq: number;
+      kind: 'attempt' | 'core_call' | 'side_slot' | 'slot_question';
+      slot: string;
+    }
+  /**
+   * Whether anything of the Mission works now: the Mission itself runs, or one of its Side Slots
+   * does without waiting for the Commander. Sent when the value changes. Ephemeral.
+   */
+  | { type: 'mission.working'; missionId: string; seq: number; working: boolean }
+  /** The Usage of the Mission grew or changed its notes; it may follow the end of the Mission. */
+  | { type: 'usage.updated'; missionId: string; seq: number; usage: MissionUsage }
   /** A Side Slot (`slot`) of the Slot `parent` joined its chain and waits for its turn. */
   | { type: 'side_slot.waiting'; missionId: string; seq: number; slot: string; parent: string }
   /** A Side Slot began a run; `attempt` counts its runs. Its Pilot's events carry its name. */
@@ -191,9 +215,29 @@ export type MissionEvent =
       slot: string;
       parent: string;
       attempt: number;
-      status: Extract<SideSlotStatus, 'done' | 'failed' | 'interrupted'>;
+      status: SideSlotEnding;
       note?: string;
     }
+  /** A Slot Question of the Side Slot `slot` was put to the Pilot of `asked`. */
+  | {
+      type: 'slot_question.asked';
+      missionId: string;
+      seq: number;
+      slot: string;
+      asked: string;
+      text: string;
+    }
+  /** The Pilot of `asked` answered a Slot Question of the Side Slot `slot`. */
+  | {
+      type: 'slot_question.answered';
+      missionId: string;
+      seq: number;
+      slot: string;
+      asked: string;
+      answer: string;
+    }
+  /** The Commander switched the Side Slot `slot` on or off for this Mission. */
+  | { type: 'side_slot.switched'; missionId: string; seq: number; slot: string; on: boolean }
   /** The Slot (`slot`) was done again while its Side Slots from an earlier time still ran. */
   | { type: 'side_slots.left_out'; missionId: string; seq: number; slot: string }
   /**
@@ -238,9 +282,11 @@ export const GLOBAL_STREAM_EVENT_TYPES: ReadonlySet<MissionEventType> = new Set<
   'question.asked',
   'question.answered',
   'cost.updated',
+  'usage.updated',
   'side_slot.waiting',
   'side_slot.started',
   'side_slot.ended',
+  'side_slot.switched',
   'mission.reported',
   'mission.completed',
   'mission.stopped',
@@ -255,6 +301,8 @@ export function isGlobalStreamEvent(event: MissionEvent): boolean {
 const EPHEMERAL_EVENT_TYPES: ReadonlySet<MissionEventType> = new Set<MissionEventType>([
   'agent.activity',
   'core.idle',
+  'step.ended',
+  'mission.working',
 ]);
 
 /** True for an event that is sent live and never stored or replayed. */

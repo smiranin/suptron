@@ -1,7 +1,8 @@
-import type { MissionEvent, MissionSummary } from '@suptron/runtime/browser';
+import type { MissionEvent, MissionSummary, MissionUsage } from '@suptron/runtime/browser';
 import { describe, expect, it } from 'vitest';
 import {
   applyMissionsListEvent,
+  formatResetTime,
   groupMissions,
   initMissionPage,
   initialMissionsListState,
@@ -11,7 +12,12 @@ import {
   reduceMissionPage,
   replaceMissions,
   sectionsOf,
+  setAccountUsage,
+  sharesOf,
   taskName,
+  usageNotes,
+  usageText,
+  accountWindowText,
   type MissionPageState,
   type ReadyMissionState,
 } from '../../src/features/missions/model';
@@ -24,7 +30,9 @@ import {
 import {
   attentionDetail,
   completedDetail,
+  completedNoneDetail,
   runningDetail,
+  sideQuestionDetail,
   stoppedDetail,
   waitingDetail,
 } from '../fixtures/missions';
@@ -174,11 +182,199 @@ describe('missions list reducer', () => {
     ).toBe(state);
   });
 
+  it('lists a Running Mission whose Side Slot asks under Needs you until the question ends', () => {
+    let state = replaceMissions(initialMissionsListState, [
+      started('a', 'running', '2026-10-23T09:00:00Z'),
+    ]);
+    const slotAsked: Extract<MissionEvent, { type: 'question.asked' }> = {
+      type: 'question.asked',
+      missionId: 'a',
+      seq: 0,
+      slot: 'analyst',
+      questionId: 'q-1',
+      questions: [],
+    };
+    const asked = { ...slotAsked, slot: 'docs', questionId: 'sq-1', sideSlotOf: 'analyst' };
+    state = applyMissionsListEvent(state, { ...asked, seq: 2 });
+    expect(state.missions.a).toMatchObject({ state: 'running', sideSlotsAsking: ['docs'] });
+    expect(groupMissions(state).needsYou.map((m) => m.id)).toEqual(['a']);
+    expect(groupMissions(state).running).toEqual([]);
+    expect(needsYouCount(state)).toBe(1);
+    state = applyMissionsListEvent(state, {
+      type: 'question.answered',
+      missionId: 'a',
+      seq: 3,
+      slot: 'docs',
+      questionId: 'sq-1',
+      answers: {},
+      sideSlotOf: 'analyst',
+    });
+    expect(state.missions.a!.sideSlotsAsking).toBeUndefined();
+    expect(groupMissions(state).running.map((m) => m.id)).toEqual(['a']);
+    state = applyMissionsListEvent(state, { ...asked, seq: 4 });
+    state = applyMissionsListEvent(state, {
+      type: 'side_slot.ended',
+      missionId: 'a',
+      seq: 5,
+      slot: 'docs',
+      parent: 'analyst',
+      attempt: 1,
+      status: 'interrupted',
+    });
+    expect(state.missions.a!.sideSlotsAsking).toBeUndefined();
+    expect(needsYouCount(state)).toBe(0);
+    // A Slot's own question changes the list only through the Mission's state.
+    const slotQuestion = applyMissionsListEvent(state, { ...slotAsked, seq: 6 });
+    expect(slotQuestion).toBe(state);
+  });
+
   it('names Tasks and Missions', () => {
     expect(taskName({ taskTitle: 'my-task', workItemId: 'ABC-1' })).toBe('my-task (ABC-1)');
     expect(missionTitle({ assemblyName: 'feature', taskTitle: 'Add login' })).toBe(
       'feature · Add login',
     );
+  });
+});
+
+/** A Usage with the fixture's numbers and whatever the case changes. */
+function usageOf(overrides: Partial<MissionUsage> = {}): MissionUsage {
+  return {
+    current: { percent: 9.6, atLeast: false },
+    weekly: { percent: 4.8, atLeast: false },
+    precision: 'fine',
+    otherMissions: [],
+    ...overrides,
+  };
+}
+
+describe('Usage and Shares', () => {
+  it('usage.updated sets the Usage in the list and on the page, also for a Completed Mission', () => {
+    const usage = usageOf({ current: { percent: 12.5, atLeast: false } });
+    for (const detail of [runningDetail(), completedDetail()]) {
+      const id = detail.summary.id;
+      const list = applyMissionsListEvent(
+        replaceMissions(initialMissionsListState, [detail.summary]),
+        {
+          type: 'usage.updated',
+          missionId: id,
+          seq: 99,
+          usage,
+        },
+      );
+      expect(list.missions[id]!.usage).toEqual(usage);
+      const page = ready(
+        reduceMissionPage(initMissionPage(detail), {
+          type: 'event',
+          event: { type: 'usage.updated', missionId: id, seq: detail.seq + 1, usage },
+        }),
+      );
+      expect(page.summary.usage).toEqual(usage);
+      expect(page.summary.state).toBe(detail.summary.state);
+    }
+  });
+
+  it('keeps the state of the account in the list state', () => {
+    const account = { kind: 'no_windows', readAt: '2026-12-10T19:00:00.000Z' } as const;
+    expect(setAccountUsage(initialMissionsListState, account).account).toEqual(account);
+  });
+
+  it('usageText: fine and measured', () => {
+    expect(usageText(usageOf())).toBe('current +9.6% · weekly +4.8%');
+  });
+
+  it('usageText: a window that is "at least"', () => {
+    expect(usageText(usageOf({ current: { percent: 9.6, atLeast: true } }))).toBe(
+      'current ≥ +9.6% · weekly +4.8%',
+    );
+  });
+
+  it('usageText: whole percent', () => {
+    expect(usageText(usageOf({ precision: 'whole' }))).toBe('current ~+10% · weekly ~+5%');
+  });
+
+  it('usageText: whole percent and "at least"', () => {
+    expect(
+      usageText(usageOf({ precision: 'whole', current: { percent: 9.6, atLeast: true } })),
+    ).toBe('current ≥ ~+10% · weekly ~+5%');
+  });
+
+  it('usageText: unknown and nothing measured gives the reason', () => {
+    expect(
+      usageText(
+        usageOf({
+          current: { percent: 0, atLeast: false },
+          weekly: { percent: 0, atLeast: false },
+          unknown: 'this account has no Usage Windows',
+        }),
+      ),
+    ).toBe('unknown: this account has no Usage Windows');
+  });
+
+  it('usageText: unknown with something measured keeps the numbers, the reason is a note', () => {
+    const usage = usageOf({ unknown: 'the reading timed out' });
+    expect(usageText(usage)).toBe('current +9.6% · weekly +4.8%');
+    expect(usageNotes(usage)).toContain('Latest reading failed: the reading timed out.');
+  });
+
+  it('usageText: a Mission that was never measured', () => {
+    expect(usageText(undefined)).toBe('not recorded');
+    expect(usageNotes(undefined)).toEqual([]);
+  });
+
+  it('usageNotes lists what applies, in order', () => {
+    expect(usageNotes(usageOf())).toEqual([
+      'Holds everything the account did while this Mission worked.',
+    ]);
+    expect(
+      usageNotes(
+        usageOf({
+          precision: 'whole',
+          weekly: { percent: 4.8, atLeast: true },
+          otherMissions: ['a', 'b'],
+        }),
+      ),
+    ).toEqual([
+      'Holds everything the account did while this Mission worked.',
+      '2 other Missions worked at the same time.',
+      'At least: a part could not be measured.',
+      'Approximate: only whole percent could be read.',
+    ]);
+    expect(usageNotes(usageOf({ otherMissions: ['a'] }))).toContain(
+      '1 other Mission worked at the same time.',
+    );
+  });
+
+  it('accountWindowText names the percent and, when the account gives one, the reset time', () => {
+    const now = new Date('2026-12-10T12:00:00');
+    expect(accountWindowText({ percent: 30.1, resetsAt: null }, 'fine', now)).toBe('30.1%');
+    expect(accountWindowText({ percent: 31, resetsAt: null }, 'whole', now)).toBe('~31%');
+    const resetsAt = '2026-12-10T22:10:00';
+    expect(accountWindowText({ percent: 30.1, resetsAt }, 'fine', now)).toBe(
+      `30.1% · resets ${formatResetTime(resetsAt, now)}`,
+    );
+  });
+
+  it('sharesOf adds up to 100 for the running fixture, and the picture carries the Shares', () => {
+    const state = ready(initMissionPage(runningDetail()));
+    const shares = sharesOf(state);
+    expect(shares).toMatchObject({ analyst: 11.9, implementer: 71.4, reviewer: 16.7, core: 0 });
+    const sum = Object.values(shares).reduce((total, share) => total + share * 10, 0);
+    expect(Math.round(sum)).toBe(1000);
+    const picture = missionPicture(state);
+    expect(picture.core.share).toBe(0);
+    expect(picture.slots.map((s) => s.share)).toEqual([11.9, 71.4, 16.7, 0, 0, 0]);
+  });
+
+  it('a Mission without any price has pieces without a Share', () => {
+    const picture = missionPicture(ready(initMissionPage(waitingDetail())));
+    expect(picture.core).not.toHaveProperty('share');
+    for (const slot of picture.slots) expect(slot).not.toHaveProperty('share');
+  });
+
+  it('a Mission that was never measured still has Shares', () => {
+    const state = ready(initMissionPage(completedNoneDetail()));
+    expect(state.summary.usage).toBeUndefined();
+    expect(sharesOf(state)).toEqual({ researcher: 75, 'brief-writer': 25, core: 0 });
   });
 });
 
@@ -217,7 +413,7 @@ describe('mission page reducer', () => {
     expect(litExits(state)).toEqual([]);
   });
 
-  it('the clock centre shows the cost of the Core itself, the header the Mission total', () => {
+  it('the picture carries the Share of the Core itself and keeps the recorded total in the summary', () => {
     const state = ready(
       play(
         initMissionPage(runningDetail()),
@@ -232,11 +428,8 @@ describe('mission page reducer', () => {
         12,
       ),
     );
-    expect(missionPicture(state).core.cost).toEqual({
-      usd: 0.5,
-      inputTokens: 500,
-      outputTokens: 50,
-    });
+    // 0.5 of 0.05 + 0.3 + 0.07 + 0.5
+    expect(missionPicture(state).core.share).toBe(54.4);
     expect(state.summary.cost).toMatchObject({ usd: 9, estimated: true });
   });
 
@@ -717,6 +910,161 @@ describe('mission page reducer', () => {
     const ready1 = reduceMissionPage(state, { type: 'init', detail: runningDetail() });
     expect(ready1.status).toBe('ready');
     expect(ready1.connection).toBe('closed');
+  });
+});
+
+describe('mission page reducer: Side Slots that ask', () => {
+  const questions = [
+    {
+      question: 'Go on?',
+      header: 'Go',
+      options: [{ label: 'Yes', description: '' }],
+      multiSelect: false,
+    },
+  ];
+
+  it('holds a Side Slot question beside the Mission: no Question tab, no change of selection', () => {
+    let state: MissionPageState = initMissionPage(runningDetail());
+    const before = ready(state).panel;
+    state = play(
+      state,
+      [
+        { type: 'side_slot.started', slot: 'docs', parent: 'analyst', attempt: 1 },
+        { type: 'slot_question.asked', slot: 'docs', asked: 'analyst', text: 'What was missing?' },
+        {
+          type: 'slot_question.answered',
+          slot: 'docs',
+          asked: 'analyst',
+          answer: 'The build steps.',
+        },
+        {
+          type: 'question.asked',
+          slot: 'docs',
+          questionId: 'sq-1',
+          questions,
+          sideSlotOf: 'analyst',
+        },
+      ],
+      12,
+    );
+    const asking = ready(state);
+    expect(asking.pendingQuestion).toBeUndefined();
+    expect(asking.panel).toEqual(before);
+    expect(asking.summary).toMatchObject({ state: 'running', sideSlotsAsking: ['docs'] });
+    expect(asking.sideQuestions).toEqual([{ id: 'sq-1', slot: 'docs', questions }]);
+    expect(sectionsOf(asking, 'docs')[0]!.entries.map((e) => e.kind)).toEqual([
+      'slot_question',
+      'slot_answer',
+      'question',
+    ]);
+
+    state = play(
+      state,
+      [
+        {
+          type: 'question.answered',
+          slot: 'docs',
+          questionId: 'sq-1',
+          answers: { 'Go on?': 'Yes' },
+          sideSlotOf: 'analyst',
+        },
+      ],
+      16,
+    );
+    const answered = ready(state);
+    expect(answered.sideQuestions).toEqual([]);
+    expect(answered.summary.sideSlotsAsking).toBeUndefined();
+    expect(answered.panel).toEqual(before);
+    expect(sectionsOf(answered, 'docs')[0]!.entries.at(-1)).toMatchObject({ kind: 'answer' });
+  });
+
+  it("keeps a Slot's own question apart from a Side Slot's", () => {
+    let state: MissionPageState = initMissionPage(waitingDetail());
+    state = play(
+      state,
+      [
+        { type: 'side_slot.started', slot: 'docs', parent: 'analyst', attempt: 1 },
+        {
+          type: 'question.asked',
+          slot: 'docs',
+          questionId: 'sq-1',
+          questions,
+          sideSlotOf: 'analyst',
+        },
+        {
+          type: 'question.answered',
+          slot: 'docs',
+          questionId: 'sq-1',
+          answers: {},
+          sideSlotOf: 'analyst',
+        },
+      ],
+      5,
+      'm-waiting',
+    );
+    expect(ready(state).pendingQuestion?.id).toBe('q-1');
+    expect(ready(state).panel.tab).toBe('question');
+  });
+
+  it('drops the question of a Side Slot whose run ends, and keeps the switch per Side Slot', () => {
+    let state: MissionPageState = initMissionPage(sideQuestionDetail());
+    expect(ready(state).sideQuestions).toHaveLength(1);
+    state = play(
+      state,
+      [
+        {
+          type: 'side_slot.ended',
+          slot: 'docs',
+          parent: 'analyst',
+          attempt: 1,
+          status: 'interrupted',
+        },
+        { type: 'side_slot.switched', slot: 'docs', on: false },
+        { type: 'side_slot.switched', slot: 'notes', on: false },
+        { type: 'side_slot.switched', slot: 'docs', on: true },
+        {
+          type: 'side_slot.ended',
+          slot: 'notes',
+          parent: 'analyst',
+          attempt: 0,
+          status: 'skipped',
+          note: 'Switched off by the Commander',
+        },
+      ],
+      15,
+    );
+    const ended = ready(state);
+    expect(ended.sideQuestions).toEqual([]);
+    expect(ended.summary.sideSlotsAsking).toBeUndefined();
+    expect(ended.sideSlotsOff).toEqual(['notes']);
+    expect(ended.sideSlots.find((s) => s.name === 'notes')).toMatchObject({
+      status: 'skipped',
+      note: 'Switched off by the Commander',
+    });
+  });
+
+  it('marks the piece of a Side Slot that waits for the answer', () => {
+    const state = ready(initMissionPage(sideQuestionDetail()));
+    expect(slotPiece(state, 'analyst').sideSlots[0]).toMatchObject({
+      status: 'running',
+      marker: 'waiting',
+    });
+    const answered = ready(
+      play(
+        state,
+        [
+          {
+            type: 'question.answered',
+            slot: 'docs',
+            questionId: 'sq-1',
+            answers: {},
+            sideSlotOf: 'analyst',
+          },
+        ],
+        15,
+      ),
+    );
+    expect(slotPiece(answered, 'analyst').sideSlots[0]!.marker).toBeUndefined();
   });
 });
 

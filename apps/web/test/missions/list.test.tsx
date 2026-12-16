@@ -10,6 +10,7 @@ import {
   interruptedDetail,
   runningDetail,
   runningFolderDetail,
+  sideQuestionDetail,
   waitingDetail,
 } from '../fixtures/missions';
 import { renderApp } from '../render';
@@ -56,6 +57,31 @@ describe('Missions list', () => {
     );
   });
 
+  it('lists a Running Mission whose Side Slot asks under Needs you until the answer', async () => {
+    const home = useFakeHome();
+    home.seedMissions(sideQuestionDetail());
+    renderApp('/missions', home.live);
+    const needsYou = await screen.findByRole('region', { name: 'Needs you' });
+    expect(within(needsYou).getByTestId('mission-row')).toHaveTextContent(
+      'Running · a Side Slot waits for you',
+    );
+    expect(screen.queryByRole('region', { name: 'Running' })).toBeNull();
+    expect(screen.getByTestId('missions-badge')).toHaveTextContent('1');
+
+    home.emit({
+      type: 'question.answered',
+      missionId: 'm-running',
+      seq: 15,
+      slot: 'docs',
+      questionId: 'sq-1',
+      answers: {},
+      sideSlotOf: 'analyst',
+    });
+    const running = await screen.findByRole('region', { name: 'Running' });
+    expect(within(running).getByTestId('mission-row')).not.toHaveTextContent('Side Slot');
+    expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
+  });
+
   it('shows the branch for a repository, the folder for a folder and nothing for no folder', async () => {
     const home = useFakeHome();
     home.seedMissions(runningDetail(), runningFolderDetail(), completedNoneDetail());
@@ -66,6 +92,69 @@ describe('Missions list', () => {
     expect(location('m-running')).toHaveTextContent('feature/my-task');
     expect(location('m-notes')).toHaveTextContent('/notes');
     expect(location('m-brief')).toBeNull();
+  });
+
+  it('shows the Usage of a row and the state of the account, live and without a dollar', async () => {
+    const home = useFakeHome();
+    home.seedMissions(runningDetail(), completedNoneDetail());
+    renderApp('/missions', home.live);
+    const running = await screen.findByRole('region', { name: 'Running' });
+    expect(within(running).getByTestId('usage-label')).toHaveTextContent(
+      'current +9.6% · weekly +4.8%',
+    );
+    const finished = screen.getByRole('region', { name: 'Finished' });
+    expect(within(finished).getByTestId('usage-label')).toHaveTextContent('not recorded');
+
+    const strip = await screen.findByTestId('account-usage');
+    expect(strip).toHaveTextContent(
+      /^Account: current 30\.1% · resets .+ · weekly 13\.3% · resets .+·read .+$/,
+    );
+
+    // a new reading arrives on the list stream: the strip changes without a reload
+    home.live.emitAccountUsage({
+      kind: 'windows',
+      current: { percent: 42, resetsAt: null },
+      weekly: { percent: 15, resetsAt: '2026-12-15T15:00:00.000Z' },
+      precision: 'whole',
+      readAt: new Date().toISOString(),
+    });
+    await waitFor(() => expect(strip).toHaveTextContent('Account: current ~42% · weekly ~15%'));
+    expect(strip).toHaveTextContent(/weekly ~15% · resets /);
+
+    home.live.emitAccountUsage({
+      kind: 'unknown',
+      reason: 'the reading timed out',
+      readAt: new Date().toISOString(),
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('account-usage')).toHaveTextContent(
+        'Account usage unknown: the reading timed out·read just now',
+      ),
+    );
+    home.live.emitAccountUsage({ kind: 'no_windows', readAt: new Date().toISOString() });
+    await waitFor(() =>
+      expect(screen.getByTestId('account-usage')).toHaveTextContent(
+        'Account usage unknown: this account has no Usage Windows',
+      ),
+    );
+
+    home.emit({
+      type: 'usage.updated',
+      missionId: 'm-running',
+      seq: 12,
+      usage: {
+        current: { percent: 11, atLeast: true },
+        weekly: { percent: 5.2, atLeast: false },
+        precision: 'fine',
+        otherMissions: [],
+      },
+    });
+    await waitFor(() =>
+      expect(within(running).getByTestId('usage-label')).toHaveTextContent(
+        'current ≥ +11.0% · weekly +5.2%',
+      ),
+    );
+    expect(document.body).not.toHaveTextContent('$');
   });
 
   it('shows the empty hint and the interrupted note', async () => {

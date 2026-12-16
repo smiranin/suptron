@@ -41,6 +41,10 @@ export interface ResolvedSideSlot {
   instructions: string;
   context: ResolvedContext;
   subPilots: ResolvedSubPilot[];
+  /** Only the Side Slot's own flag counts: it never takes its Unit's. */
+  mayAskCommander: boolean;
+  /** Asked in order before the Side Slot starts; one without an answer skips it. */
+  slotQuestions: { slot: string; text: string }[];
 }
 
 /** A Slot with every Unit field merged and every default applied. */
@@ -148,6 +152,8 @@ function resolveSideSlots(
         instructions: withAddition(unit.instructions, side.instructions),
         context: resolveContext(side.context),
         subPilots: resolveSubPilots(side.subPilots, unitOf),
+        mayAskCommander: side.mayAskCommander ?? false,
+        slotQuestions: (side.slotQuestions ?? []).map(({ slot, text }) => ({ slot, text })),
       },
     ];
   });
@@ -224,7 +230,8 @@ export function resolveCore(core: CoreDirectivesFile): CoreDirectives {
 
 /**
  * A snapshot as a ledger kept it: one written before Sub-pilots and Side Slots existed gets
- * empty lists, so it runs as it did.
+ * empty lists, and Side Slots stored before Slot Questions existed neither ask nor are asked
+ * about, so it runs as it did.
  */
 export function readStoredSnapshot(stored: MissionSnapshot): MissionSnapshot {
   return {
@@ -234,7 +241,11 @@ export function readStoredSnapshot(stored: MissionSnapshot): MissionSnapshot {
       slots: stored.assembly.slots.map((slot) => ({
         ...slot,
         subPilots: slot.subPilots ?? [],
-        sideSlots: slot.sideSlots ?? [],
+        sideSlots: (slot.sideSlots ?? []).map((side) => ({
+          ...side,
+          mayAskCommander: side.mayAskCommander ?? false,
+          slotQuestions: side.slotQuestions ?? [],
+        })),
       })),
     },
   };

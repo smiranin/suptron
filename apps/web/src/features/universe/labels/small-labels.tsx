@@ -1,3 +1,4 @@
+import { MessageCircleQuestion } from 'lucide-react';
 import {
   loopBadge,
   type LoopPiece,
@@ -16,12 +17,19 @@ export function SubPilotLabel({ subPilot }: { subPilot: SubPilotPiece }) {
   );
 }
 
-/** A Side Slot's label close up: its name and its status as recorded. */
+/** A Side Slot's label close up: its name, its status as recorded and whether it waits for you. */
 export function SideSlotLabel({ sideSlot }: { sideSlot: SideSlotPiece }) {
   return (
     <span className="flex items-center gap-1.5">
       <span className="font-mono">{sideSlot.name}</span>
       <span style={{ color: WORLD.labels.muted }}>{sideSlot.status}</span>
+      {sideSlot.marker === 'waiting' && (
+        <MessageCircleQuestion
+          aria-label="Waiting for you"
+          className="size-3.5"
+          style={{ color: WORLD.labels.waiting }}
+        />
+      )}
     </span>
   );
 }

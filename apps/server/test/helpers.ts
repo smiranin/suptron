@@ -76,6 +76,8 @@ export async function testServer(options: TestServerOptions = {}): Promise<TestS
     ciPollIntervalMs: 5,
     ciNoneGraceMs: 0,
     ciWaitTimeoutMs: 300,
+    // The settle reading of the Usage comes at once instead of a minute and a half later.
+    usageSettleMs: 5,
   });
   const events: MissionEvent[] = [];
   registry.events.onAny((e) => events.push(e));
@@ -125,6 +127,7 @@ export async function testServer(options: TestServerOptions = {}): Promise<TestS
     cleanup: async () => {
       for (const m of registry.list())
         if (m.state !== 'completed' && m.state !== 'stopped') await registry.stop(m.id);
+      registry.dispose();
       await registry.flush();
       await Promise.all([built.app.close(), built.remote.close()]);
       await Promise.all([

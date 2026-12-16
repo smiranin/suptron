@@ -2,10 +2,9 @@ import {
   CORE_SLOT_NAME,
   DEFAULTS,
   sideSlotName,
-  ZERO_COST,
   type AssemblyFile,
 } from '@suptron/runtime/browser';
-import { slotUnderWay } from '../model/selectors';
+import { sharesOf, slotUnderWay } from '../model/selectors';
 import type { ReadyMissionState, SlotVisualState } from '../model/types';
 import type {
   ElementRef,
@@ -27,6 +26,8 @@ type AssemblySlot = AssemblyFile['slots'][number];
 export function missionPicture(state: ReadyMissionState): MissionPicture {
   const missionState = state.summary.state;
   const slotCount = state.assembly.slots.length;
+  const shares = sharesOf(state);
+  const coreShare = shares[CORE_SLOT_NAME];
   return {
     power: missionState === 'stopped' || missionState === 'waiting_for_usage' ? 'low' : 'normal',
     alarm: missionState === 'needs_attention',
@@ -34,15 +35,14 @@ export function missionPicture(state: ReadyMissionState): MissionPicture {
       kind: 'core',
       ref: { kind: 'mission' },
       state: missionState,
-      // The Core's own spend, not the Mission total (that is in the header).
-      cost: state.slots[CORE_SLOT_NAME]?.cost ?? ZERO_COST,
+      ...(coreShare !== undefined && { share: coreShare }),
       atWork: state.coreActivity !== undefined && missionState === 'running',
       ...(state.summary.usageResetsAt !== undefined && {
         usageResetsAt: state.summary.usageResetsAt,
       }),
     },
     slots: state.assembly.slots.map((slot, index) =>
-      slotPiece(state, slot, index, index === slotCount - 1),
+      slotPiece(state, slot, index, index === slotCount - 1, shares[slot.name]),
     ),
   };
 }
@@ -53,6 +53,7 @@ function slotPiece(
   slot: AssemblySlot,
   index: number,
   isLast: boolean,
+  share: number | undefined,
 ): SlotPiece {
   const record = state.slots[slot.name];
   const marker =
@@ -78,7 +79,7 @@ function slotPiece(
     attempts: record?.attempts ?? 0,
     skipped: record?.skipped ?? 0,
     returnedFrom: returnedFrom(state, slot.name),
-    cost: record?.cost ?? ZERO_COST,
+    ...(share !== undefined && { share }),
     subPilots: (slot.subPilots ?? []).map((sub) => subPilotPiece(state, slot.name, sub.unit)),
     sideSlots: (slot.sideSlots ?? []).map((side) =>
       sideSlotPiece(state, sideSlotName(side), side.unit),
@@ -113,15 +114,20 @@ function subPilotPiece(state: ReadyMissionState, slot: string, unit: string): Su
   return { kind: 'subPilot', ref: { kind: 'subPilot', slot, unit }, unit, status };
 }
 
-/** A Side Slot with the status its record gives; idle until it was started for the first time. */
+/**
+ * A Side Slot with the status its record gives, idle until it was started for the first time,
+ * and marked while it waits for the Commander's answer.
+ */
 function sideSlotPiece(state: ReadyMissionState, name: string, unit: string): SideSlotPiece {
   const record = state.sideSlots.find((s) => s.name === name);
+  const asking = state.sideQuestions.some((q) => q.slot === name);
   return {
     kind: 'sideSlot',
     ref: { kind: 'sideSlot', name },
     name,
     unit,
     status: record?.status ?? 'idle',
+    ...(asking && { marker: 'waiting' as const }),
   };
 }
 

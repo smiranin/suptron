@@ -185,6 +185,44 @@ describe('reduce', () => {
     expect(reduce(doc, { type: 'renameSlot', name: 'tester', newName: 'docs' })).toBe(doc);
   });
 
+  it('renameSlot and removeSlot also rewrite the Slots that Slot Questions name', () => {
+    const doc = run(
+      { type: 'addAttached', slot: 'publisher', list: 'sideSlots', unit: 'docs' },
+      {
+        type: 'patchAttached',
+        slot: 'publisher',
+        list: 'sideSlots',
+        index: 0,
+        patch: {
+          slotQuestions: [
+            { slot: 'analyst', text: 'What did you find out?' },
+            { slot: 'publisher', text: 'Anything left?' },
+          ],
+        },
+      },
+      { type: 'renameSlot', name: 'analyst', newName: 'planner' },
+    );
+    const side = (d: typeof doc) => d.slots.find((s) => s.name === 'publisher')!.sideSlots![0]!;
+    expect(side(doc).slotQuestions).toEqual([
+      { slot: 'planner', text: 'What did you find out?' },
+      { slot: 'publisher', text: 'Anything left?' },
+    ]);
+    const removed = reduce(doc, { type: 'removeSlot', name: 'planner' });
+    expect(side(removed).slotQuestions).toEqual([{ slot: 'publisher', text: 'Anything left?' }]);
+    const allGone = reduce(reduce(doc, { type: 'removeSlot', name: 'planner' }), {
+      type: 'patchAttached',
+      slot: 'publisher',
+      list: 'sideSlots',
+      index: 0,
+      patch: {
+        slotQuestions: [{ slot: 'implementer', text: 'q' }],
+      },
+    });
+    expect(side(reduce(allGone, { type: 'removeSlot', name: 'implementer' }))).not.toHaveProperty(
+      'slotQuestions',
+    );
+  });
+
   it('patchCore and replaceDoc', () => {
     expect(run({ type: 'patchCore', patch: { model: 'sonnet' } }).core.model).toBe('sonnet');
     const other = { ...primaryAssembly(), name: 'other' };

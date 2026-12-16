@@ -1,4 +1,4 @@
-import type { MissionEvent } from '@suptron/runtime/browser';
+import type { AccountUsage, MissionEvent } from '@suptron/runtime/browser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EventSourceLiveEvents,
@@ -17,11 +17,11 @@ class FakeSource {
   onerror: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent<string>) => void) | null = null;
   closed = false;
-  private readonly listeners = new Map<string, (() => void)[]>();
+  private readonly listeners = new Map<string, ((event: MessageEvent<string>) => void)[]>();
 
   constructor(readonly url: string) {}
 
-  addEventListener(name: string, listener: () => void): void {
+  addEventListener(name: string, listener: (event: MessageEvent<string>) => void): void {
     this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
   }
 
@@ -41,8 +41,10 @@ class FakeSource {
     this.onmessage?.(new MessageEvent('message', { data: JSON.stringify(event) }));
   }
 
-  named(name: string): void {
-    for (const listener of this.listeners.get(name) ?? []) listener();
+  /** Sends a named message; `data` is its payload, as the server would write it. */
+  named(name: string, data = ''): void {
+    const event = new MessageEvent(name, { data });
+    for (const listener of this.listeners.get(name) ?? []) listener(event);
   }
 }
 
@@ -110,6 +112,37 @@ describe('EventSourceLiveEvents', () => {
     latest().message(textEvent(1));
     expect(statuses).toEqual(['connecting', 'open']);
     expect(events.map((e) => e.seq)).toEqual([1]);
+  });
+
+  it('hands the named account-usage message to a list subscription only', () => {
+    const usage: AccountUsage = {
+      kind: 'windows',
+      current: { percent: 30.1, resetsAt: '2026-12-10T22:10:00.000Z' },
+      weekly: { percent: 13.3, resetsAt: null },
+      precision: 'fine',
+      readAt: '2026-12-10T19:51:18.945Z',
+    };
+    const readings: AccountUsage[] = [];
+    unsubscribes.push(
+      live.subscribe({}, { ...handlers, onAccountUsage: (reading) => readings.push(reading) }),
+    );
+    latest().open();
+    latest().named('account-usage', JSON.stringify(usage));
+    expect(readings).toEqual([usage]);
+    // A payload that is no JSON is dropped without ending the stream.
+    latest().named('account-usage', 'not json');
+    expect(readings).toHaveLength(1);
+    expect(latest().closed).toBe(false);
+
+    unsubscribes.push(
+      live.subscribe(
+        { missionId: 'm' },
+        { ...handlers, onAccountUsage: (reading) => readings.push(reading) },
+      ),
+    );
+    latest().open();
+    latest().named('account-usage', JSON.stringify(usage));
+    expect(readings).toHaveLength(1);
   });
 
   it('closes a failed stream itself and makes the next attempt after RECONNECT_MS', () => {

@@ -1,4 +1,9 @@
-import type { MissionDetail, MissionSummary, MissionTask } from '@suptron/runtime/browser';
+import type {
+  AccountUsage,
+  MissionDetail,
+  MissionSummary,
+  MissionTask,
+} from '@suptron/runtime/browser';
 import { HttpError, NotFoundError, request } from './client';
 import type { StartOptions } from './types';
 
@@ -85,6 +90,8 @@ function sideSlotAction(id: string, name: string, action: 'stop' | 'run'): Promi
 export const missionsApi = {
   list: () => request<MissionSummary[]>('/api/missions'),
   get: (id: string) => request<MissionDetail>(missionPath(id)),
+  /** The state of the account's Usage Windows, read now; an account that cannot be read says why. */
+  accountUsage: () => request<AccountUsage>('/api/account-usage'),
   /** The Projects and Assemblies a Mission can be started from: names and kinds only. */
   startOptions: () => request<StartOptions>('/api/start-options'),
   async start(body: StartMissionRequest): Promise<MissionSummary> {
@@ -115,8 +122,21 @@ export const missionsApi = {
     ),
   /** Stops one running Side Slot; a refusal carries the server's message. */
   stopSideSlot: (id: string, name: string) => sideSlotAction(id, name, 'stop'),
-  /** Runs a failed or interrupted Side Slot once more; refused while the Workspace is busy. */
+  /** Runs a failed, interrupted or skipped Side Slot once more; refused while the Workspace is busy. */
   runSideSlot: (id: string, name: string) => sideSlotAction(id, name, 'run'),
+  /**
+   * Switches a Side Slot on or off for its next turn in this Mission; refused while it runs and
+   * for a Mission that has no Runner to hold the switch.
+   */
+  switchSideSlot: (id: string, name: string, on: boolean) =>
+    refusable(
+      () =>
+        request<void>(missionPath(id, 'side-slots', name, 'switch'), {
+          method: 'PUT',
+          body: { on },
+        }),
+      'The Side Slot cannot be switched',
+    ),
   retry: (id: string, note: string) =>
     refusable(
       () => request<void>(missionPath(id, 'retry'), { method: 'POST', body: { note } }),

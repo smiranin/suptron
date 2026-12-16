@@ -25,7 +25,7 @@ What both rest on: the Engine names the session of a turn as soon as it starts, 
 - The transcript from before a restart is gone; a resumed Mission shows the sections since the Resume, and the Slots that ran before say that theirs was lost.
 - A Mission interrupted between a Slot's end and its Checks runs that Slot's Pilot once more.
 - A Completed Mission is not in the ledger: one that was not dismissed disappears with a restart, as before. Stopped Missions now stay until Dismiss.
-- The ledger holds a snapshot per Mission (the Units' texts included) and is rewritten on every cost update; it stays in the tens of kilobytes per Mission.
+- The ledger holds a snapshot per Mission (the Units' texts included) and is rewritten on every cost update and every `usage.updated`; it stays in the tens of kilobytes per Mission.
 - What an Engine session has cost so far is kept in `missions/session-costs.json`, so a resumed session is charged only what it adds. Sessions nobody called for 30 days are forgotten.
 - A ledger entry written before this decision holds nothing to resume from; such a Mission can only be dismissed.
 - The refusal by the usage limit is known from the SDK's types and from the "allowed" events it sends in every query; it could not be provoked. The tests use the fake Engine. Should the SDK report a refusal while the turn still succeeds, the runtime would stop that turn and continue it after the reset.

@@ -1,6 +1,7 @@
 import type { Cost } from '../domain/cost.js';
 import { readHandoverStatus, type HandoverStatus } from '../domain/handover.js';
 import type { Answers, Question } from '../domain/transcript.js';
+import type { AccountUsage } from '../domain/usage.js';
 import type { ActivityPhase } from '../events/mission-event.js';
 import type {
   AgentEvent,
@@ -72,6 +73,16 @@ export interface FakeCall {
 }
 
 export type FakeScript = FakeStep[] | ((call: FakeCall) => FakeStep[]);
+
+/** The account a FakeEngine reads its Usage Windows from. Tests change it freely. */
+export interface FakeAccount {
+  /** What `readAccountUsage` answers. Default: windows at 0 percent, fine. */
+  usage: AccountUsage;
+  /** Added to both windows with every `result` an agent of this Engine reports. Default 0. */
+  perResult: { current: number; weekly: number };
+  /** How many times the account was read. */
+  reads: number;
+}
 
 export const DEFAULT_FAKE_COST: Cost = { usd: 0.01, inputTokens: 100, outputTokens: 50 };
 
@@ -327,6 +338,7 @@ class FakeAgentHandle implements AgentHandle {
           }
           await Promise.all(pendings.map((p) => p.promise));
         } else if ('result' in step) {
+          this.engine.countResult();
           yield {
             type: 'result',
             output: this.output(step.result),
@@ -381,6 +393,17 @@ export class FakeEngine implements Engine {
     { id: 'opus', displayName: 'Claude Opus' },
   ];
   health: HealthStatus = { ok: true };
+  account: FakeAccount = {
+    usage: {
+      kind: 'windows',
+      current: { percent: 0, resetsAt: null },
+      weekly: { percent: 0, resetsAt: null },
+      precision: 'fine',
+      readAt: new Date(0).toISOString(),
+    },
+    perResult: { current: 0, weekly: 0 },
+    reads: 0,
+  };
   private counter = 0;
   /** Scripts for Pilots without a registered script. */
   defaultPilotScript: FakeScript = (call) => [
@@ -429,6 +452,20 @@ export class FakeEngine implements Engine {
 
   systemText(spec: SystemTextSpec): string {
     return [spec.systemPrompt.rules, spec.systemPrompt.instructions].join('\n\n');
+  }
+
+  /** Answers a copy of the account's state, read now. */
+  async readAccountUsage(): Promise<AccountUsage> {
+    this.account.reads += 1;
+    return { ...structuredClone(this.account.usage), readAt: new Date().toISOString() };
+  }
+
+  /** An agent reports a result: the account's windows grow by `perResult`. */
+  countResult(): void {
+    const { usage, perResult } = this.account;
+    if (usage.kind !== 'windows') return;
+    usage.current.percent += perResult.current;
+    usage.weekly.percent += perResult.weekly;
   }
 
   createAgent(spec: AgentSpec): AgentHandle {

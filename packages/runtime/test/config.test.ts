@@ -15,6 +15,7 @@ import {
   loadConfig,
   parseUnitMarkdown,
   profileFileSchema,
+  readStoredSnapshot,
   referencesToSlot,
   resolveCore,
   resolveSlot,
@@ -711,7 +712,7 @@ describe('Sub-pilots and Side Slots in the configuration', () => {
     ]);
   });
 
-  it.each(['loop', 'exitPoint', 'doneCondition', 'memoryMode', 'mayAskCommander', 'sideSlots'])(
+  it.each(['loop', 'exitPoint', 'doneCondition', 'memoryMode', 'sideSlots'])(
     'refuses a Side Slot with %s',
     (key) => {
       const value: Record<string, unknown> = {
@@ -719,7 +720,6 @@ describe('Sub-pilots and Side Slots in the configuration', () => {
         exitPoint: true,
         doneCondition: [],
         memoryMode: 'fresh',
-        mayAskCommander: true,
         sideSlots: [],
       };
       const parsed = assemblyFileSchema.safeParse({
@@ -833,10 +833,132 @@ describe('Sub-pilots and Side Slots in the configuration', () => {
     expect(findUnitUsage(config, 'pr-reviewer')).toEqual([]);
   });
 
+  it('accepts Slot Questions to its Slot and earlier Slots with a kept session', () => {
+    const doc = withAttached({
+      memoryMode: 'persistent',
+      sideSlots: [
+        {
+          name: 'notes',
+          unit: 'publisher',
+          mayAskCommander: true,
+          slotQuestions: [
+            { slot: 'analyst', text: 'What did you have to find out?' },
+            { slot: 'tester', text: 'Anything nobody told you?' },
+          ],
+        },
+      ],
+    });
+    expect(validateAssembly(doc, units, ALL).errors).toEqual([]);
+  });
+
+  it.each([
+    ['slot_question_missing_slot', { slot: 'zz', text: 'q' }, 'slot'],
+    ['slot_question_missing_slot', { slot: '', text: 'q' }, 'slot'],
+    ['slot_question_missing_slot', { slot: 'other', text: 'q' }, 'slot'],
+    ['slot_question_fresh_slot', { slot: 'tester', text: 'q' }, 'slot'],
+    ['slot_question_empty', { slot: 'analyst', text: '  ' }, 'text'],
+  ])('reports %s for a Slot Question %j', (code, question, field) => {
+    const doc = withAttached({
+      sideSlots: [
+        { name: 'other', unit: 'reviewer' },
+        { name: 'notes', unit: 'publisher', slotQuestions: [question] },
+      ],
+    });
+    const errors = validateAssembly(doc, units, ALL).errors;
+    expect(errors.map((e) => [e.code, e.slotName, e.path])).toEqual([
+      [code, 'tester', `sideSlots[1].slotQuestions[0].${field}`],
+    ]);
+  });
+
+  it("reports a Slot Question to a Slot after the Side Slot's own", () => {
+    const doc = assembly({
+      slots: [
+        {
+          name: 'analyst',
+          unit: 'analyst',
+          sideSlots: [{ unit: 'publisher', slotQuestions: [{ slot: 'tester', text: 'q' }] }],
+        },
+        { name: 'tester', unit: 'tester', memoryMode: 'persistent' },
+      ],
+    });
+    expect(validateAssembly(doc, units, ALL).errors.map((e) => [e.code, e.slotName])).toEqual([
+      ['slot_question_not_earlier', 'analyst'],
+    ]);
+  });
+
+  it("tells the Memory Mode of an asked Slot by its own flag before its Unit's", () => {
+    const doc = withAttached({
+      mayAskCommander: true,
+      sideSlots: [{ unit: 'publisher', slotQuestions: [{ slot: 'tester', text: 'q' }] }],
+    });
+    expect(validateAssembly(doc, units, ALL).errors).toEqual([]);
+  });
+
+  it('round-trips Slot Questions and the flag, and an old file resolves to neither', () => {
+    const doc = withAttached({
+      exitPoint: true,
+      sideSlots: [
+        {
+          name: 'notes',
+          unit: 'publisher',
+          instructions: 'i',
+          mayAskCommander: true,
+          context: { slotOutputs: ['analyst'] },
+          slotQuestions: [{ slot: 'analyst', text: 'What was missing?' }],
+        },
+        { name: 'plain', unit: 'reviewer' },
+      ],
+    });
+    const text = serializeAssembly(doc);
+    expect(assemblyFileSchema.parse(parse(text))).toEqual(doc);
+    expect(text.indexOf('mayAskCommander')).toBeGreaterThan(text.indexOf('instructions: i'));
+    expect(text.indexOf('slotQuestions')).toBeGreaterThan(text.indexOf('context'));
+    const [notes, plain] = buildSnapshot(primaryProfile('/repo'), doc, primaryUnits()).assembly
+      .slots[1]!.sideSlots;
+    expect(notes).toMatchObject({
+      mayAskCommander: true,
+      slotQuestions: [{ slot: 'analyst', text: 'What was missing?' }],
+    });
+    // The Unit asks the Commander; placed as a Side Slot without the flag it does not.
+    const asking = withAttached({ sideSlots: [{ name: 'asker', unit: 'analyst' }] });
+    expect(
+      buildSnapshot(primaryProfile('/repo'), asking, primaryUnits()).assembly.slots[1]!
+        .sideSlots[0],
+    ).toMatchObject({ mayAskCommander: false, slotQuestions: [] });
+    expect(plain).toMatchObject({ mayAskCommander: false, slotQuestions: [] });
+    expect(serializeAssembly(withAttached({ sideSlots: [{ unit: 'publisher' }] }))).not.toMatch(
+      /slotQuestions|mayAskCommander/,
+    );
+  });
+
+  it('reads a stored snapshot without Slot Questions with the defaults', () => {
+    const snapshot = buildSnapshot(
+      primaryProfile('/repo'),
+      withAttached({ sideSlots: [{ unit: 'publisher' }] }),
+      primaryUnits(),
+    );
+    const stored = structuredClone(snapshot) as unknown as {
+      assembly: { slots: { sideSlots: Record<string, unknown>[] }[] };
+    };
+    delete stored.assembly.slots[1]!.sideSlots[0]!.mayAskCommander;
+    delete stored.assembly.slots[1]!.sideSlots[0]!.slotQuestions;
+    const read = readStoredSnapshot(stored as unknown as typeof snapshot);
+    expect(read.assembly.slots[1]!.sideSlots[0]).toMatchObject({
+      mayAskCommander: false,
+      slotQuestions: [],
+    });
+  });
+
   it('finds the references a Side Slot holds to a Slot', () => {
     const doc = withAttached({
       sideSlots: [{ name: 'notes', unit: 'publisher', context: { slotOutputs: ['analyst'] } }],
     });
     expect(referencesToSlot(doc, 'analyst')).toEqual([{ from: 'notes', kind: 'slotOutput' }]);
+    const asking = withAttached({
+      sideSlots: [
+        { name: 'notes', unit: 'publisher', slotQuestions: [{ slot: 'analyst', text: 'q' }] },
+      ],
+    });
+    expect(referencesToSlot(asking, 'analyst')).toEqual([{ from: 'notes', kind: 'slotQuestion' }]);
   });
 });

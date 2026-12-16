@@ -2,7 +2,7 @@ import type { AssemblyFile } from '@suptron/runtime/browser';
 import { cn } from '@suptron/ui/lib/utils';
 import { AlertTriangle, MessageCircleQuestion } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { CostLabel } from '../../../components/cost-label';
+import { ShareLabel } from '../../../components/share-label';
 import { STATE_LABELS } from '../../../components/state-badge';
 import {
   ClockView,
@@ -17,14 +17,16 @@ import {
   type CorePiece,
   type LoopPiece,
   type MissionPicture,
+  type SideSlotPiece,
   type SlotPiece,
+  type SubPilotPiece,
 } from '../picture';
 
 const HIGHLIGHT_MS = 1500;
 
-/** The content of a Slot's card on the clock: name, Unit, state, counters and cost. */
+/** The content of a Slot's card on the clock: name, Unit, state, counters and Share. */
 export function MissionSlotCard({ slot }: { slot: SlotPiece }) {
-  const { name, unit, state, current, marker, attempts, skipped, cost } = slot;
+  const { name, unit, state, current, marker, attempts, skipped, share } = slot;
   return (
     <div
       className="flex size-full flex-col justify-between"
@@ -71,13 +73,13 @@ export function MissionSlotCard({ slot }: { slot: SlotPiece }) {
             Skipped {skipped}×
           </span>
         )}
-        <CostLabel cost={cost} />
+        <ShareLabel share={share} />
       </div>
     </div>
   );
 }
 
-/** The content of the clock's centre: the Core with the state of the Mission and its own cost. */
+/** The content of the clock's centre: the Core with the state of the Mission and its own Share. */
 export function MissionCoreContent({ core }: { core: CorePiece }) {
   return (
     <div className="flex flex-col items-center gap-1 px-2">
@@ -87,7 +89,7 @@ export function MissionCoreContent({ core }: { core: CorePiece }) {
       <span className="text-sm font-semibold" data-testid="core-state">
         {STATE_LABELS[core.state]}
       </span>
-      <CostLabel cost={core.cost} className="text-xs" />
+      <ShareLabel share={core.share} className="text-xs" />
     </div>
   );
 }
@@ -109,13 +111,29 @@ function useRecentlyFired(loops: readonly LoopPiece[]): Set<string> {
   );
 }
 
-/** The status a plate shows: none for a Sub-pilot or Side Slot that was not started yet. */
-function plateStatus(slot: SlotPiece | undefined, plate: AttachedPlate): string | undefined {
-  const status =
-    plate.kind === 'sideSlot'
-      ? slot?.sideSlots.find((s) => s.name === plate.name)?.status
-      : slot?.subPilots.find((s) => s.unit === plate.name)?.status;
-  return status === 'idle' ? undefined : status;
+/** The piece a plate draws: a Side Slot or a Sub-pilot of the Slot `slot`. */
+function platePiece(
+  slot: SlotPiece | undefined,
+  plate: AttachedPlate,
+): SideSlotPiece | SubPilotPiece | undefined {
+  return plate.kind === 'sideSlot'
+    ? slot?.sideSlots.find((s) => s.name === plate.name)
+    : slot?.subPilots.find((s) => s.unit === plate.name);
+}
+
+/**
+ * What a plate shows: no status for a Sub-pilot or Side Slot that was not started yet, and the
+ * waiting mark of a Side Slot that asks the Commander. A plate is selectable in any status.
+ */
+function plateLook(
+  slot: SlotPiece | undefined,
+  plate: AttachedPlate,
+): { status: string | undefined; waiting: boolean } {
+  const piece = platePiece(slot, plate);
+  return {
+    status: piece?.status === 'idle' ? undefined : piece?.status,
+    waiting: piece?.kind === 'sideSlot' && piece.marker === 'waiting',
+  };
 }
 
 /** Whether a plate is the element the page has selected. */
@@ -195,7 +213,7 @@ export function MissionClock({
         onSlotClick={(name) => onSelect({ kind: 'slot', name })}
         onCoreClick={() => onSelect({ kind: 'mission' })}
         plate={(plate) => ({
-          status: plateStatus(slots.get(plate.slot), plate),
+          ...plateLook(slots.get(plate.slot), plate),
           selected: plateSelected(selection, plate),
         })}
         onPlateClick={(plate) =>

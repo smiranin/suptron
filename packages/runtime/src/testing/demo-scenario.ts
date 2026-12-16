@@ -182,8 +182,28 @@ function demoCore(pace: number): (call: FakeCall) => FakeStep[] {
   };
 }
 
-/** Teaches `engine` the voyage at the given pace. */
+const HOUR_MS = 3_600_000;
+
+/**
+ * The account the demo reads: part of both Usage Windows is filled already, and every result of
+ * the voyage fills a little more, so that one voyage ends near +6 percent of the current window
+ * and +1 percent of the weekly one.
+ */
+function installDemoAccount(engine: FakeEngine): void {
+  const now = Date.now();
+  engine.account.usage = {
+    kind: 'windows',
+    current: { percent: 30.1, resetsAt: new Date(now + 3 * HOUR_MS).toISOString() },
+    weekly: { percent: 13.3, resetsAt: new Date(now + 5 * 24 * HOUR_MS).toISOString() },
+    precision: 'fine',
+    readAt: new Date(now).toISOString(),
+  };
+  engine.account.perResult = { current: 0.19, weekly: 0.03 };
+}
+
+/** Teaches `engine` the voyage at the given pace, and gives it the account of the demo. */
 export function installDemoScripts(engine: FakeEngine, { pace }: DemoPace): void {
+  installDemoAccount(engine);
   const runs = runCounter();
   engine.script('core', 'core', demoCore(pace));
   engine.script('pilot', 'scout', [

@@ -32,6 +32,12 @@ function summary(id: string, overrides: Partial<MissionSummary> = {}): MissionSu
     workspace: { kind: 'repository', path: '/repos/my-app', branch: 'feature/my-task' },
     startedAt: '2026-10-23T10:00:00.000Z',
     cost: { usd: 0.42, inputTokens: 12000, outputTokens: 3000, estimated: true },
+    usage: {
+      current: { percent: 9.6, atLeast: false },
+      weekly: { percent: 4.8, atLeast: false },
+      precision: 'fine',
+      otherMissions: [],
+    },
     ...overrides,
   };
 }
@@ -77,6 +83,8 @@ export function runningDetail(id = 'm-running'): MissionDetail {
       },
     }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [
       analystSection(id),
       {
@@ -149,6 +157,8 @@ export function waitingDetail(id = 'm-waiting'): MissionDetail {
     ships: {},
     slots: records({ analyst: { attempts: 1 } }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [
       {
         execution: { slot: 'analyst', attempt: 1 },
@@ -182,6 +192,8 @@ export function attentionDetail(id = 'm-attention'): MissionDetail {
       reviewer: { attempts: 2, loops: 3 },
     }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [
       analystSection(id),
       { execution: { slot: 'implementer', attempt: 1 }, entries: [], dropped: 0 },
@@ -248,6 +260,8 @@ export function completedDetail(id = 'm-completed'): MissionDetail {
       core: { cost: { usd: 0.11, inputTokens: 5000, outputTokens: 800 } },
     }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [
       analystSection(id),
       { execution: { slot: 'pr-reviewer', attempt: 1 }, entries: [], dropped: 0 },
@@ -274,6 +288,8 @@ export function stoppedDetail(id = 'm-stopped'): MissionDetail {
     ships: {},
     slots: records({ analyst: { attempts: 1, lastOutput: 'ok' }, implementer: { attempts: 1 } }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [
       analystSection(id),
       {
@@ -300,6 +316,8 @@ export function interruptedDetail(id = 'm-interrupted'): MissionDetail {
     ships: {},
     slots: records({ analyst: { attempts: 1, lastOutput: 'ok' }, implementer: { attempts: 1 } }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [],
     transcriptLost: true,
     resumable: true,
@@ -320,27 +338,42 @@ function briefRecords(overrides: Record<string, Partial<SlotRecord>> = {}): Slot
   }));
 }
 
-/** A Completed Mission of the `research` Project (kind `none`): no Pull Request, no path. */
+/**
+ * A Completed Mission of the `research` Project (kind `none`): no Pull Request, no path. It ended
+ * before Usage was measured, so its summary carries none; its records still carry prices.
+ */
 export function completedNoneDetail(id = 'm-brief'): MissionDetail {
+  const { usage: _notMeasured, ...unmeasured } = summary(id, {
+    projectName: 'research',
+    assemblyName: 'brief',
+    taskPath: `/home/me/.suptron/missions/${id}`,
+    taskTitle: 'Compare note-taking apps',
+    state: 'completed',
+    currentSlot: null,
+    workspace: { kind: 'none', path: null, branch: null },
+    startedAt: '2026-10-23T05:00:00.000Z',
+    cost: { usd: 0.2, inputTokens: 6000, outputTokens: 1500, estimated: true },
+  });
+  void _notMeasured;
   return {
-    summary: summary(id, {
-      projectName: 'research',
-      assemblyName: 'brief',
-      taskPath: `/home/me/.suptron/missions/${id}`,
-      taskTitle: 'Compare note-taking apps',
-      state: 'completed',
-      currentSlot: null,
-      workspace: { kind: 'none', path: null, branch: null },
-      startedAt: '2026-10-23T05:00:00.000Z',
-      cost: { usd: 0.2, inputTokens: 6000, outputTokens: 1500, estimated: true },
-    }),
+    summary: unmeasured,
     assembly: briefAssembly(),
     ships: {},
     slots: briefRecords({
-      researcher: { attempts: 1, lastOutput: 'three sources' },
-      'brief-writer': { attempts: 1, lastOutput: 'brief written' },
+      researcher: {
+        attempts: 1,
+        lastOutput: 'three sources',
+        cost: { usd: 0.15, inputTokens: 4000, outputTokens: 1000 },
+      },
+      'brief-writer': {
+        attempts: 1,
+        lastOutput: 'brief written',
+        cost: { usd: 0.05, inputTokens: 2000, outputTokens: 500 },
+      },
     }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [
       {
         execution: { slot: 'brief-writer', attempt: 1 },
@@ -376,11 +409,53 @@ export function runningFolderDetail(id = 'm-notes'): MissionDetail {
     ships: {},
     slots: briefRecords({ researcher: { attempts: 1 } }),
     sideSlots: [],
+    sideQuestions: [],
+    sideSlotsOff: [],
     transcript: [{ execution: { slot: 'researcher', attempt: 1 }, entries: [], dropped: 0 }],
     transcriptLost: false,
     resumable: false,
     seq: 3,
   };
+}
+
+/**
+ * The running fixture with a Side Slot `docs` on `analyst` that may ask the Commander and shows
+ * one open question; the Mission itself does not wait.
+ */
+export function sideQuestionDetail(id = 'm-running'): MissionDetail {
+  const detail = runningDetail(id);
+  const questions = [
+    {
+      question: 'Write the proposed additions to the notes?',
+      header: 'Notes',
+      options: [
+        { label: 'Write them', description: 'As proposed' },
+        { label: 'Skip', description: 'Write nothing' },
+      ],
+      multiSelect: false,
+    },
+  ];
+  detail.assembly.slots[0] = {
+    ...detail.assembly.slots[0]!,
+    sideSlots: [{ name: 'docs', unit: 'analyst', mayAskCommander: true }],
+  };
+  detail.summary.sideSlotsAsking = ['docs'];
+  detail.sideSlots = [
+    { name: 'docs', parent: 'analyst', unit: 'analyst', status: 'running', starts: 1, cost: ZERO },
+  ];
+  detail.sideQuestions = [{ id: 'sq-1', slot: 'docs', questions }];
+  detail.transcript.push({
+    execution: { slot: 'docs', attempt: 1 },
+    sideSlotOf: 'analyst',
+    entries: [
+      { id: `${id}:12`, at, kind: 'slot_question', asked: 'analyst', text: 'What was missing?' },
+      { id: `${id}:13`, at, kind: 'slot_answer', asked: 'analyst', answer: 'The build steps.' },
+      { id: `${id}:14`, at, kind: 'question', questionId: 'sq-1', questions },
+    ],
+    dropped: 0,
+  });
+  detail.seq = 14;
+  return detail;
 }
 
 export const MISSION_FIXTURES = {

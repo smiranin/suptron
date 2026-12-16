@@ -1,10 +1,10 @@
-import { CostLabel } from '../../../components/cost-label';
+import { ShareLabel } from '../../../components/share-label';
 import { STATE_LABELS } from '../../../components/state-badge';
 import { formatResetTime } from '../../missions/model/selectors';
 import type { CorePiece } from '../../missions/picture';
 import { WORLD } from '../world/world';
 
-/** The Core's label: the state of the Mission, the Core's own cost, and when usage resets. */
+/** The Core's label: the state of the Mission, the Core's own Share, and when usage resets. */
 export function CoreLabel({ core }: { core: CorePiece }) {
   return (
     <span className="flex flex-col items-center gap-0.5">
@@ -20,7 +20,7 @@ export function CoreLabel({ core }: { core: CorePiece }) {
           resets at {formatResetTime(core.usageResetsAt)}
         </span>
       )}
-      <CostLabel cost={core.cost} />
+      <ShareLabel share={core.share} />
     </span>
   );
 }

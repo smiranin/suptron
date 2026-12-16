@@ -1,13 +1,15 @@
 import { ExternalLink } from 'lucide-react';
-import { CostLabel } from '../../../components/cost-label';
 import { Markdown } from '../../../components/markdown';
+import { ShareLabel } from '../../../components/share-label';
 import { STATE_LABELS } from '../../../components/state-badge';
-import { CAUSE_LABELS } from '../model/selectors';
+import { UsageLabel } from '../../../components/usage-label';
+import { CAUSE_LABELS, sharesOf, usageNotes } from '../model/selectors';
 import type { ReadyMissionState } from '../model/types';
 import { LiveRow } from './LiveRow';
 
-/** Every Side Slot started so far: its Slot, how it stands or ended, its note and cost. */
+/** Every Side Slot started so far: its Slot, how it stands or ended, its note and Share. */
 export function SideSlotsTable({ state }: { state: ReadyMissionState }) {
+  const shares = sharesOf(state);
   return (
     <table className="w-full border-collapse text-sm" data-testid="side-slots-table">
       <thead>
@@ -16,7 +18,7 @@ export function SideSlotsTable({ state }: { state: ReadyMissionState }) {
           <th className="py-1 pr-2 font-semibold">Slot</th>
           <th className="py-1 pr-2 font-semibold">Status</th>
           <th className="py-1 pr-2 font-semibold">Note</th>
-          <th className="py-1 font-semibold">Cost</th>
+          <th className="py-1 font-semibold">Share</th>
         </tr>
       </thead>
       <tbody>
@@ -32,7 +34,7 @@ export function SideSlotsTable({ state }: { state: ReadyMissionState }) {
               {record.note ?? ''}
             </td>
             <td className="py-1 tabular-nums">
-              <CostLabel cost={record.cost} />
+              <ShareLabel share={shares[record.name]} bare />
             </td>
           </tr>
         ))}
@@ -41,7 +43,9 @@ export function SideSlotsTable({ state }: { state: ReadyMissionState }) {
   );
 }
 
+/** Every Slot and the Core: Attempts, rounds of its Loop and its Share. */
 export function SlotsTable({ state }: { state: ReadyMissionState }) {
+  const shares = sharesOf(state);
   return (
     <table className="w-full border-collapse text-sm" data-testid="slots-table">
       <thead>
@@ -49,7 +53,7 @@ export function SlotsTable({ state }: { state: ReadyMissionState }) {
           <th className="py-1 pr-2 font-semibold">Slot</th>
           <th className="py-1 pr-2 font-semibold">Attempts</th>
           <th className="py-1 pr-2 font-semibold">Loops</th>
-          <th className="py-1 font-semibold">Cost</th>
+          <th className="py-1 font-semibold">Share</th>
         </tr>
       </thead>
       <tbody>
@@ -63,7 +67,7 @@ export function SlotsTable({ state }: { state: ReadyMissionState }) {
               <td className="py-1 pr-2 tabular-nums">{core ? '' : record.attempts}</td>
               <td className="py-1 pr-2 tabular-nums">{core ? '' : record.loops}</td>
               <td className="py-1 tabular-nums">
-                <CostLabel cost={record.cost} />
+                <ShareLabel share={shares[name]} bare />
               </td>
             </tr>
           );
@@ -74,12 +78,13 @@ export function SlotsTable({ state }: { state: ReadyMissionState }) {
 }
 
 /**
- * The Mission as a whole: state, cost, explanation, the report as soon as it is written (while
+ * The Mission as a whole: state, Usage with its notes, explanation, the report as soon as it is written (while
  * Side Slots may still run), PR, Slots and Side Slots tables (FR-24, FR-31).
  */
 export function MissionLevelView({ state }: { state: ReadyMissionState }) {
   const { summary, attention, result } = state;
   const pr = summary.pr ?? result?.pr ?? null;
+  const notes = usageNotes(summary.usage);
   return (
     <div className="flex flex-col gap-4 p-4 text-sm" data-testid="mission-level-view">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -89,10 +94,19 @@ export function MissionLevelView({ state }: { state: ReadyMissionState }) {
             <span className="text-destructive"> · {CAUSE_LABELS[attention.cause]}</span>
           )}
         </span>
-        <span>
-          Total cost: <CostLabel cost={summary.cost} />{' '}
-          <span className="text-muted-foreground text-xs">(estimate)</span>
-        </span>
+      </div>
+      <div className="flex flex-col gap-1">
+        <UsageLabel usage={summary.usage} prefixed />
+        {notes.length > 0 && (
+          <ul
+            className="text-muted-foreground m-0 flex list-none flex-col gap-0.5 p-0 text-xs"
+            data-testid="usage-notes"
+          >
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
       </div>
       {summary.currentSlot !== null && summary.state === 'running' && (
         <div className="border-border flex items-center gap-2 rounded-lg border px-2 py-1">

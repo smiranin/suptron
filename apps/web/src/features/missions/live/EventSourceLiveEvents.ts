@@ -1,4 +1,8 @@
-import { EVENT_STREAM_HEARTBEAT_MS, type MissionEvent } from '@suptron/runtime/browser';
+import {
+  EVENT_STREAM_HEARTBEAT_MS,
+  type AccountUsage,
+  type MissionEvent,
+} from '@suptron/runtime/browser';
 import {
   eventsUrl,
   type LiveEvents,
@@ -16,6 +20,8 @@ export const RECONNECT_MS = 3000;
 const PING_EVENT = 'ping';
 /** The event the server sends when the replay a Mission stream asked for is no longer held. */
 const RESYNC_EVENT = 'resync';
+/** The event the list stream sends with every new reading of the account's Usage Windows. */
+const ACCOUNT_USAGE_EVENT = 'account-usage';
 const VISIBILITY_CHANGE = 'visibilitychange';
 
 export interface EventSourceLiveEventsOptions {
@@ -119,6 +125,12 @@ class WatchedSubscription {
       this.alive();
       this.handlers.onResync();
     });
+    if (this.options.missionId === undefined) {
+      source.addEventListener(ACCOUNT_USAGE_EVENT, (message) => {
+        this.alive();
+        this.deliverAccountUsage((message as MessageEvent<string>).data);
+      });
+    }
     // The same timer gives up an attempt that never opens.
     this.alive();
   }
@@ -136,6 +148,18 @@ class WatchedSubscription {
       this.after = Math.max(this.after ?? 0, event.seq);
     }
     this.handlers.onEvent(event);
+  }
+
+  /** Parses one reading of the account and hands it on. */
+  private deliverAccountUsage(data: string): void {
+    let usage: AccountUsage;
+    try {
+      usage = JSON.parse(data) as AccountUsage;
+    } catch (error) {
+      console.error('[suptron] bad account usage payload', error);
+      return;
+    }
+    this.handlers.onAccountUsage?.(usage);
   }
 
   /** A sign of life: the stream counts as dead only after `staleAfterMs` without another. */

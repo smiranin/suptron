@@ -12,6 +12,8 @@
 - Sessions: the handle emits `session` with the session id as soon as the query starts (the SDK's `init` message), so an interrupted turn can be continued with `resumeSessionId`. Verified 2026-11-13: a session is resumed by a new process (`resume` keeps the session id), and `resume` with an unknown id ends with `No conversation found with session ID`, which the handle reports as an `error` with `sessionLost: true`.
 - Usage limit: a `rate_limit_event` with status `rejected` and a `resetsAt` (seconds since the epoch) becomes a `usage_limit` event with the reset time. Known from the SDK's types and from `allowed` events only: a refusal could not be provoked, so what the SDK sends after it is unknown and the runtime ignores the rest of that turn.
 
+- Account usage: `readAccountUsage()` asks the SDK's experimental control call `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })` in a silent query of its own, with no model turn (a second call in one query repeats the first answer, so every reading starts a new query). `accountUsageOf()` (`src/account-usage.ts`) reads the answer from `unknown`: `rate_limits.five_hour` is the current Usage Window and `rate_limits.seven_day` the weekly one. Two fields it reads are not in the SDK's types: `utilization_precise` (the percent with a decimal) and `seven_day_breakdown.as_of` (the time the numbers were counted at). The fallbacks: without `utilization_precise` the declared whole `utilization` is taken and the reading says so; an account without rate limits (an API key) is `no_windows`; a missing call, a timeout of 15 seconds, an error or an answer without readable windows is `unknown` with a reason. The call never rejects. Verified 2026-12-10 against SDK 0.3.307 on an account of type `team`.
+
 ## Authentication
 
 The SDK reads the Commander's environment untouched: `ANTHROPIC_API_KEY`, or the Bedrock / Vertex / Foundry variables. Nothing is stored. `GET /api/health` reports `healthCheck()`, which runs a one-turn query.
@@ -26,4 +28,4 @@ The live smoke test is skipped unless `SUPTRON_LIVE=1`:
 SUPTRON_LIVE=1 pnpm vitest run --project engine-claude
 ```
 
-It runs a real Pilot in a temporary directory, expects a file to be created, a `git push --force` to be denied by the Laws, and a result with a cost. It also checks `healthCheck()` and `listModels()`.
+It runs a real Pilot in a temporary directory, expects a file to be created, a `git push --force` to be denied by the Laws, and a result with a cost. It also checks `healthCheck()` and `listModels()`, and that `readAccountUsage()` answers one of its three kinds.

@@ -27,6 +27,13 @@ describe('The two doors', () => {
       headers: OWN,
     });
     expect(checkouts.statusCode).toBe(200);
+    const account = await s.remote.inject({
+      method: 'GET',
+      url: '/api/account-usage',
+      headers: OWN,
+    });
+    expect(account.statusCode).toBe(200);
+    expect(account.json()).toMatchObject({ kind: 'windows' });
 
     const closed: [string, string][] = [
       ['GET', '/api/units'],

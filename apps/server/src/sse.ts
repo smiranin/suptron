@@ -3,6 +3,7 @@ import {
   EVENT_STREAM_HEARTBEAT_MS,
   isEphemeralEvent,
   isGlobalStreamEvent,
+  type AccountUsage,
   type MissionEvent,
 } from '@suptron/runtime';
 
@@ -45,6 +46,17 @@ export class EventHub {
       ) {
         client.write(chunk);
       }
+    }
+  }
+
+  /**
+   * Sends a reading of the account to every client of the list stream, as the named message
+   * `account-usage`. It belongs to no Mission: it has no id, is not kept and is never replayed.
+   */
+  publishAccountUsage(usage: AccountUsage): void {
+    const chunk = `event: account-usage\ndata: ${JSON.stringify(usage)}\n\n`;
+    for (const client of this.clients) {
+      if (client.missionId === null) client.write(chunk);
     }
   }
 

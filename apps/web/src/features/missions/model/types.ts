@@ -1,9 +1,11 @@
 import type {
+  AccountUsage,
   ActivityPhase,
   AssemblyFile,
   ExecutionKey,
   MissionDetail,
   MissionSummary,
+  PendingQuestion,
   SideSlotRecord,
   SlotRecord,
   TranscriptSection,
@@ -15,6 +17,8 @@ export interface MissionsListState {
   connection: LiveStatus;
   /** False until the first `GET /api/missions` landed. */
   loaded: boolean;
+  /** The latest reading of the account's Usage Windows; absent until the first one. */
+  account?: AccountUsage;
 }
 
 export type PanelSelection =
@@ -52,6 +56,10 @@ export interface ReadyMissionState {
   slots: Record<string, SlotRecord>;
   /** The Side Slots started so far, in Assembly order. */
   sideSlots: SideSlotRecord[];
+  /** The question each asking Side Slot shows now; its `slot` is the Side Slot. */
+  sideQuestions: PendingQuestion[];
+  /** The Side Slots the Commander switched off for this Mission. */
+  sideSlotsOff: string[];
   /** Assembly order, then `core`. */
   slotOrder: string[];
   sections: TranscriptSection[];

@@ -23,10 +23,13 @@ export function slotAndSideSlotNames(assembly: Pick<AssemblyFile, 'slots'>): str
 /** A reference to a Slot; `from` is the Slot or the Side Slot that holds it. */
 export interface SlotReference {
   from: string;
-  kind: 'loop' | 'slotOutput';
+  kind: 'loop' | 'slotOutput' | 'slotQuestion';
 }
 
-/** Every Loop target and `context.slotOutputs` entry, of a Slot or a Side Slot, that points at `name`. */
+/**
+ * Every Loop target, `context.slotOutputs` entry and Slot Question, of a Slot or a Side Slot,
+ * that points at `name`.
+ */
 export function referencesToSlot(assembly: AssemblyFile, name: string): SlotReference[] {
   const refs: SlotReference[] = [];
   for (const slot of assembly.slots) {
@@ -39,6 +42,9 @@ export function referencesToSlot(assembly: AssemblyFile, name: string): SlotRefe
     for (const side of slot.sideSlots ?? []) {
       if ((side.context?.slotOutputs ?? []).includes(name)) {
         refs.push({ from: sideSlotName(side), kind: 'slotOutput' });
+      }
+      if ((side.slotQuestions ?? []).some((question) => question.slot === name)) {
+        refs.push({ from: sideSlotName(side), kind: 'slotQuestion' });
       }
     }
   }
