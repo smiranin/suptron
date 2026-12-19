@@ -20,6 +20,12 @@ export class SmoothNumber {
     this.target = target;
   }
 
+  /** Puts the value at `value` at once, at rest there. */
+  jump(value: number): void {
+    this.value = value;
+    this.target = value;
+  }
+
   /** Moves the value one frame towards its target and returns it. */
   step(deltaSeconds: number): number {
     this.value += (this.target - this.value) * approachShare(deltaSeconds);
@@ -56,5 +62,5 @@ export function wave(now: number, periodSeconds: number, phase = 0): number {
 
 /** How much of its light a thing keeps at this power. */
 export function powerFactor(power: 'normal' | 'low'): number {
-  return power === 'low' ? WORLD.lights.lowPower : 1;
+  return power === 'low' ? WORLD.glow.lowPower : 1;
 }

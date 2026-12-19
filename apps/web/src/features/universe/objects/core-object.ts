@@ -5,7 +5,7 @@ import type { LoadedAssets } from '../scene/assets';
 import { sameLook, type Look } from '../scene/compare';
 import { crystalHeight, MODELS } from '../world/models';
 import { WORLD } from '../world/world';
-import { lightMaterial, markRing, matteMaterial, paintedMesh, trackedMesh } from './materials';
+import { markRing, matteMaterial, paintedMesh, signMaterial, trackedMesh } from './materials';
 import { Resources } from './resources';
 import { powerFactor, SmoothColor, SmoothNumber, wave } from './smooth';
 import type { Ambience, Marks, ViewObject } from './view-object';
@@ -15,29 +15,44 @@ const CORE_LIGHT: Record<MissionState, number> = {
   running: WORLD.palette.work,
   waiting_for_owner: WORLD.palette.waiting,
   waiting_for_usage: WORLD.palette.idle,
-  needs_attention: WORLD.palette.failed,
+  needs_attention: WORLD.palette.signal,
   stopped: WORLD.palette.idle,
   completed: WORLD.palette.done,
 };
 
+/** How the crystal's light swings: the pulse of work, the call of Needs Attention, or a quiet breath. */
+type Swing = 'work' | 'signal' | 'breathe';
+
+/** The beat of each swing of the crystal's light. */
+const BEATS: Record<Swing, { periodSeconds: number; depth: number }> = {
+  work: WORLD.motion.corePulse,
+  signal: WORLD.motion.signalPulse,
+  breathe: WORLD.motion.breathe,
+};
+
 /**
- * The Core in the centre: a crystal floating over a column on its plinth, with rings of light
- * around it. The crystal and the rings shine in the Mission's colour; while the Core works the
- * light pulses and the rings turn faster. The column and the plinth keep their own paint.
+ * The Core in the centre: a crystal floating over a column on its plinth, with rings around it.
+ * The crystal and the rings shine in the Mission's colour; while the Core works the light pulses
+ * and the rings turn faster; in Needs Attention the crystal calls in orange, rising and falling
+ * with the band over the horizon. The column and the plinth keep their own paint and cast shadows.
  */
 export function createCoreObject(assets: LoadedAssets): ViewObject<CorePiece> {
   const resources = new Resources();
   const root = new Group();
   const plinth = paintedMesh(resources, assets.model('plinth'));
+  plinth.castShadow = true;
+  plinth.receiveShadow = true;
   const column = paintedMesh(resources, assets.model('coreColumn'));
+  column.castShadow = true;
   column.position.y = WORLD.sizes.plinth.height;
   const centre = crystalHeight();
   const crystalMaterial = matteMaterial(resources, WORLD.palette.crystal, WORLD.palette.idle);
   crystalMaterial.flatShading = true;
   const crystal = trackedMesh(resources, MODELS.crystal(), crystalMaterial);
   crystal.position.y = centre;
+  crystal.castShadow = true;
   // Each ring is tilted inside a pivot that turns about the vertical, so the ring sways round.
-  const ringMaterial = lightMaterial(resources, WORLD.palette.idle);
+  const ringMaterial = signMaterial(resources, WORLD.palette.idle);
   const pivots = WORLD.sizes.coreRings.map(({ radius, tilt }) => {
     const pivot = new Group();
     pivot.position.y = centre;
@@ -58,7 +73,7 @@ export function createCoreObject(assets: LoadedAssets): ViewObject<CorePiece> {
   const glow = new SmoothNumber(0);
   const ring = new SmoothNumber(0);
   const spin = new SmoothNumber(WORLD.motion.coreSpin.ringsIdle);
-  let pulsing = false;
+  let swinging: Swing = 'breathe';
   let applied: Look | null = null;
 
   return {
@@ -76,25 +91,29 @@ export function createCoreObject(assets: LoadedAssets): ViewObject<CorePiece> {
       };
       if (sameLook(applied, look)) return;
       applied = look;
-      const base = piece.atWork ? WORLD.glow.core.atWork : WORLD.glow.core.idle;
+      const attention = piece.state === 'needs_attention';
+      const base = attention
+        ? WORLD.glow.core.attention
+        : piece.atWork
+          ? WORLD.glow.core.atWork
+          : WORLD.glow.core.idle;
       color.set(CORE_LIGHT[piece.state]);
       glow.set((base + (marks.hovered ? WORLD.glow.hovered : 0)) * powerFactor(ambience.power));
-      ring.set(marks.selected ? WORLD.glow.mark.selected : 0);
+      ring.set(marks.selected ? WORLD.sign.mark.selected : 0);
       spin.set(piece.atWork ? WORLD.motion.coreSpin.ringsAtWork : WORLD.motion.coreSpin.ringsIdle);
-      pulsing = piece.atWork;
+      swinging = attention ? 'signal' : piece.atWork ? 'work' : 'breathe';
     },
     frame(now, deltaSeconds) {
       const level = glow.step(deltaSeconds);
-      const { corePulse, breathe, coreSpin } = WORLD.motion;
-      // At work the crystal pulses; at rest its light only breathes.
-      const swing = pulsing
-        ? 1 - corePulse.depth * wave(now, corePulse.periodSeconds)
-        : 1 - breathe.depth * wave(now, breathe.periodSeconds);
+      const { coreSpin } = WORLD.motion;
+      // At work the crystal pulses; calling, it keeps the beat of the signal; at rest it breathes.
+      const beat = BEATS[swinging];
+      const swing = 1 - beat.depth * wave(now, beat.periodSeconds);
       const shade = color.step(deltaSeconds);
       crystalMaterial.emissive.copy(shade);
       crystalMaterial.emissiveIntensity = level * swing;
       ringMaterial.color.copy(shade);
-      ringMaterial.opacity = Math.min(1, level * swing * WORLD.glow.coreRings);
+      ringMaterial.opacity = Math.min(1, level * swing * WORLD.sign.coreRings);
       crystal.rotation.y += coreSpin.crystal * deltaSeconds;
       const turn = spin.step(deltaSeconds) * deltaSeconds;
       // Neighbouring rings turn opposite ways.

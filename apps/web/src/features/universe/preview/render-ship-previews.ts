@@ -37,15 +37,15 @@ async function send(address: string, body: unknown): Promise<void> {
 }
 
 /**
- * Draws every ship in every colour, alone on a clear background, in the paint and the light of
- * the Universe, and sends each as a WebP picture to the address in the `save` parameter. A
+ * Draws every ship in every colour, alone on a clear background, in its paint and the lights of
+ * the pictures, and sends each as a WebP picture to the address in the `save` parameter. A
  * failure is sent too, so the script stops instead of waiting.
  */
 async function renderShipPreviews(): Promise<void> {
   const address = new URLSearchParams(location.search).get(SAVE_PARAMETER);
   if (!address) throw new Error(`The page needs the ?${SAVE_PARAMETER}= address to send to`);
   try {
-    const { sizePx, from, fov, margin, quality, lightBoost } = WORLD.shipPreview;
+    const { sizePx, from, fov, margin, quality, lightBoost, lights } = WORLD.shipPreview;
     const canvas = document.createElement('canvas');
     document.body.append(canvas);
     const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true });
@@ -53,7 +53,7 @@ async function renderShipPreviews(): Promise<void> {
     renderer.setClearAlpha(0);
 
     const scene = new Scene();
-    const { ambient, key, rim } = WORLD.lights;
+    const { ambient, key, rim } = lights;
     const keyLight = new DirectionalLight(key.color, key.intensity * lightBoost);
     keyLight.position.set(...key.position);
     const rimLight = new DirectionalLight(rim.color, rim.intensity * lightBoost);

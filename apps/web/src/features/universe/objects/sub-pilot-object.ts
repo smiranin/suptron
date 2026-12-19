@@ -56,7 +56,7 @@ export function createSubPilotObject(
       glow.set(
         (light.glow + (marks.hovered ? WORLD.glow.hovered : 0)) * powerFactor(ambience.power),
       );
-      ring.set(marks.selected ? WORLD.glow.mark.selected : 0);
+      ring.set(marks.selected ? WORLD.sign.mark.selected : 0);
       running = next.status === 'running';
     },
     frame(now, deltaSeconds) {

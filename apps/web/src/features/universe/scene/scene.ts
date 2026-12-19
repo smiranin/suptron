@@ -1,4 +1,5 @@
 import {
+  PCFShadowMap,
   PerspectiveCamera,
   Raycaster,
   Scene,
@@ -11,14 +12,20 @@ import {
 import WebGL from 'three/addons/capabilities/WebGL.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import type { PanelSelection } from '../../missions/model/types';
-import { elementKey, type ElementRef, type MissionPicture } from '../../missions/picture';
-import { createAmbienceObject } from '../objects/ambience-object';
+import {
+  elementKey,
+  type CorePiece,
+  type ElementRef,
+  type MissionPicture,
+} from '../../missions/picture';
+import { createAtmosphere, type Atmosphere } from '../backdrop/atmosphere';
 import { createCoreObject } from '../objects/core-object';
 import { createSlotObject, type SlotObject } from '../objects/slot-object';
-import type { Ambience, Marks, PlacedObject } from '../objects/view-object';
+import type { Ambience, Marks, PlacedObject, ViewObject } from '../objects/view-object';
 import type { UniverseFailure } from '../types';
 import { WORLD } from '../world/world';
 import type { LoadedAssets } from './assets';
+import { composeFrame } from './framing';
 import { layoutUniverse, type UniverseLayout } from './layout';
 
 export interface UniverseSceneOptions {
@@ -48,6 +55,7 @@ export interface UniverseScene {
 
 /** The smallest change of zoom worth reporting. */
 const ZOOM_EPSILON = 1e-3;
+const DEGREES_TO_RADIANS = Math.PI / 180;
 
 /** True when the browser can draw the Universe: it needs WebGL 2. */
 export function canDrawUniverse(): boolean {
@@ -59,57 +67,97 @@ function isSelectable(ref: ElementRef): ref is PanelSelection {
   return ref.kind !== 'loop' && ref.kind !== 'exitPoint';
 }
 
-/** The direction from the point looked at towards the camera; the camera never turns. */
-function viewDirection(): Vector3 {
-  const elevation = (WORLD.camera.elevation * Math.PI) / 180;
-  const azimuth = (WORLD.camera.azimuth * Math.PI) / 180;
+/**
+ * The direction from the point looked at towards the camera at `tiltDegrees` down from the
+ * horizontal; the azimuth is fixed, the view never turns.
+ */
+function viewDirection(tiltDegrees: number): Vector3 {
+  const tilt = tiltDegrees * DEGREES_TO_RADIANS;
+  const azimuth = WORLD.camera.azimuth * DEGREES_TO_RADIANS;
   return new Vector3(
-    Math.sin(azimuth) * Math.cos(elevation),
-    Math.sin(elevation),
-    Math.cos(azimuth) * Math.cos(elevation),
+    Math.sin(azimuth) * Math.cos(tilt),
+    Math.sin(tilt),
+    Math.cos(azimuth) * Math.cos(tilt),
   );
 }
 
-/** How far the camera stands from a sphere of `radius` for the sphere to fill the view. */
-function fitDistance(camera: PerspectiveCamera, radius: number): number {
-  const vertical = (camera.fov * Math.PI) / 180;
-  const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * camera.aspect);
-  return radius / Math.sin(Math.min(vertical, horizontal) / 2);
+/** The world around the Assembly and the view objects of the picture, built together. */
+interface SceneContent {
+  atmosphere: Atmosphere;
+  core: ViewObject<CorePiece>;
+  slots: Map<string, SlotObject>;
 }
 
 /**
- * Creates the Universe on `canvas`: renderer, camera, controls, one view object per element of
- * the picture, the frame loop, the pointer and the label positions. Everything it creates,
- * listens to or observes is released by `dispose`.
+ * Builds the atmosphere and one view object per element of the picture. When any of them throws,
+ * the ones already built are released before the error goes on.
+ */
+function buildContent(
+  layout: UniverseLayout,
+  picture: MissionPicture,
+  assets: LoadedAssets,
+): SceneContent {
+  const built: { dispose(): void }[] = [];
+  try {
+    const atmosphere = createAtmosphere(layout.flatRadius);
+    built.push(atmosphere);
+    const core = createCoreObject(assets);
+    built.push(core);
+    const slots = new Map<string, SlotObject>();
+    for (const piece of picture.slots) {
+      const place = layout.slots.get(piece.name);
+      if (!place) continue;
+      const slot = createSlotObject(piece, place, layout.loops.get(piece.name), assets);
+      built.push(slot);
+      slots.set(piece.name, slot);
+    }
+    return { atmosphere, core, slots };
+  } catch (error) {
+    for (const object of built) object.dispose();
+    throw error;
+  }
+}
+
+/**
+ * Creates the Universe on `canvas`: renderer, camera, controls, the world around the Assembly,
+ * one view object per element of the picture, the frame loop, the pointer and the label
+ * positions. Everything it creates, listens to or observes is released by `dispose`. When the
+ * world or a view object cannot be built, what was created is released and the error is thrown.
  */
 export function createUniverseScene(options: UniverseSceneOptions): UniverseScene {
   const { canvas, container } = options;
   const renderer = new WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, WORLD.camera.maxPixelRatio));
-  renderer.setClearColor(WORLD.palette.space);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFShadowMap;
+  const layout: UniverseLayout = layoutUniverse(options.picture);
+  let content: SceneContent;
+  try {
+    content = buildContent(layout, options.picture, options.assets);
+  } catch (error) {
+    renderer.dispose();
+    // Gives the drawing context back to the browser at once: it allows only a few at a time.
+    renderer.forceContextLoss();
+    throw error;
+  }
+  const { atmosphere, core, slots } = content;
   const scene = new Scene();
   const camera = new PerspectiveCamera(WORLD.camera.fov, 1, WORLD.camera.near, WORLD.camera.far);
   const controls = new MapControls(camera, canvas);
-  controls.enableRotate = false;
+  // Tilting is the controls' rotation, locked around the vertical and held between two limits.
+  const azimuth = WORLD.camera.azimuth * DEGREES_TO_RADIANS;
+  controls.enableRotate = true;
+  controls.minAzimuthAngle = azimuth;
+  controls.maxAzimuthAngle = azimuth;
+  controls.minPolarAngle = (90 - WORLD.camera.tilt.max) * DEGREES_TO_RADIANS;
+  controls.maxPolarAngle = (90 - WORLD.camera.tilt.min) * DEGREES_TO_RADIANS;
   controls.enableDamping = true;
   controls.dampingFactor = WORLD.camera.dampingFactor;
   controls.screenSpacePanning = false;
   controls.zoomToCursor = true;
 
-  const layout: UniverseLayout = layoutUniverse(options.picture);
-  const ambience = createAmbienceObject();
-  scene.fog = ambience.fog;
-  scene.add(ambience.root);
-  const core = createCoreObject(options.assets);
-  const slots = new Map<string, SlotObject>();
-  for (const piece of options.picture.slots) {
-    const place = layout.slots.get(piece.name);
-    if (!place) continue;
-    slots.set(
-      piece.name,
-      createSlotObject(piece, place, layout.loops.get(piece.name), options.assets),
-    );
-  }
+  scene.fog = atmosphere.fog;
+  scene.add(atmosphere.root);
   /** Every view object by the key of its element: what labels and the pointer are matched by. */
   const objects = new Map<string, PlacedObject>();
   const register = (object: PlacedObject) => objects.set(elementKey(object.ref), object);
@@ -145,7 +193,7 @@ export function createUniverseScene(options: UniverseSceneOptions): UniverseScen
       hovered: key === hovered,
     });
     const scope: Ambience = { power: picture.power, alarm: picture.alarm };
-    ambience.apply(scope);
+    atmosphere.apply(scope);
     core.apply(picture.core, marks(elementKey(picture.core.ref)), scope);
     for (const piece of picture.slots) {
       const slot = slots.get(piece.name);
@@ -170,28 +218,61 @@ export function createUniverseScene(options: UniverseSceneOptions): UniverseScen
     options.onFailure(failure);
   };
 
-  /** Frames the whole Assembly from the camera's fixed angle and sets the zoom limits around it. */
+  /**
+   * Back to the opening view: the opening tilt, and the nearest frame that holds the whole
+   * Assembly in the lower two thirds. Sets the zoom limits and the haze around that distance.
+   */
   const fit = () => {
     const { center, radius } = layout.bounds;
-    fittedDistance = fitDistance(camera, radius);
-    camera.position.copy(center).addScaledVector(viewDirection(), fittedDistance);
-    controls.target.copy(center);
+    const { fov, shift, tilt, frameMargin } = WORLD.camera;
+    const frame = composeFrame({
+      radius,
+      height: WORLD.layout.frameHeight,
+      fovDegrees: fov,
+      aspect: camera.aspect,
+      tiltDegrees: tilt.opening,
+      shift,
+      margin: frameMargin,
+    });
+    fittedDistance = frame.distance;
+    const toCamera = viewDirection(tilt.opening);
+    // Along the ground, away from the viewer.
+    const away = new Vector3(-toCamera.x, 0, -toCamera.z).normalize();
+    controls.target.copy(center).addScaledVector(away, frame.ahead);
+    camera.position.copy(controls.target).addScaledVector(toCamera, fittedDistance);
     controls.minDistance = fittedDistance / WORLD.camera.maxZoom;
     controls.maxDistance = fittedDistance / WORLD.camera.minZoom;
-    ambience.fog.near = fittedDistance * WORLD.fog.nearFactor;
-    ambience.fog.far = fittedDistance * WORLD.fog.farFactor;
+    atmosphere.fog.near = fittedDistance * WORLD.haze.nearFactor;
+    atmosphere.fog.far = fittedDistance * WORLD.haze.farFactor;
     controls.update();
   };
 
-  /** Follows the size of the container; the Commander's zoom and position stay as they are. */
+  /**
+   * Follows the size of the container; the Commander's zoom and position stay as they are. The
+   * frame is shifted up, as a lens with shift: the looked-at point sits below the middle.
+   */
   const resize = (width: number, height: number) => {
     if (width === 0 || height === 0) return;
     const first = size.width === 0;
     size = { width, height };
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    camera.setViewOffset(width, height, 0, (-WORLD.camera.shift * height) / 2, width, height);
     camera.updateProjectionMatrix();
     if (first) fit();
+  };
+
+  const panLimit = layout.flatRadius - WORLD.camera.panMargin;
+  const pullBack = new Vector3();
+  /** Keeps the looked-at point on the flat ground: the camera moves back with it by the same step. */
+  const keepOnFlatGround = () => {
+    const { target } = controls;
+    const reach = Math.hypot(target.x, target.z);
+    if (reach <= panLimit) return;
+    const share = panLimit / reach;
+    pullBack.set(target.x * share - target.x, 0, target.z * share - target.z);
+    target.add(pullBack);
+    camera.position.add(pullBack);
   };
   const observer = new ResizeObserver((entries) => {
     const box = entries[0]?.contentRect;
@@ -230,7 +311,9 @@ export function createUniverseScene(options: UniverseSceneOptions): UniverseScen
     const deltaSeconds = Math.min(timer.getDelta(), WORLD.motion.maxDeltaSeconds);
     const now = Date.now();
     controls.update(deltaSeconds);
-    ambience.frame(now, deltaSeconds);
+    keepOnFlatGround();
+    // After the camera has its final place: the sky, the planets and the ridges follow it.
+    atmosphere.frame(now, deltaSeconds, camera);
     core.frame(now, deltaSeconds);
     for (const slot of slots.values()) slot.frame(now, deltaSeconds);
     renderer.render(scene, camera);
@@ -313,7 +396,7 @@ export function createUniverseScene(options: UniverseSceneOptions): UniverseScen
       timer.dispose();
       for (const slot of slots.values()) slot.dispose();
       core.dispose();
-      ambience.dispose();
+      atmosphere.dispose();
       renderer.dispose();
       // Gives the drawing context back to the browser at once: it allows only a few at a time.
       renderer.forceContextLoss();

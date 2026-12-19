@@ -8,7 +8,10 @@ import { Resources } from './resources';
 import { powerFactor, SmoothColor, SmoothNumber } from './smooth';
 import type { Ambience, Marks, ViewObject } from './view-object';
 
-/** A gate behind its Slot's dock, facing out of the ring; it lights up when the Mission leaves through it. */
+/**
+ * A gate behind its Slot's dock, facing out of the ring; it lights up when the Mission leaves
+ * through it, and casts its shadow on the ground.
+ */
 export function createExitPointObject(
   piece: ExitPointPiece,
   place: Vector3,
@@ -24,6 +27,7 @@ export function createExitPointObject(
     kind: 'colour',
     colour: WORLD.palette.exit,
   });
+  gate.castShadow = true;
   const anchor = new Object3D();
   // The gate floats centred on its place, so its top is half its height up.
   anchor.position.y = WORLD.sizes.exitGate.height / 2;

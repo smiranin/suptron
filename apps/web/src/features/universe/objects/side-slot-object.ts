@@ -3,7 +3,7 @@ import type { SideSlotPiece } from '../../missions/picture';
 import { sameLook, type Look } from '../scene/compare';
 import { MODELS } from '../world/models';
 import { WORLD } from '../world/world';
-import { markRing, matteMaterial, trackedMesh } from './materials';
+import { markRing, matteMaterial, showState, trackedMesh } from './materials';
 import { Resources } from './resources';
 import { powerFactor, SmoothColor, SmoothNumber } from './smooth';
 import type { Ambience, Marks, ViewObject } from './view-object';
@@ -19,7 +19,10 @@ const SIDE_SLOT_LIGHT: Record<SideSlotPiece['status'], { color: number; glow: nu
   skipped: { color: WORLD.palette.waiting, glow: WORLD.glow.dim },
 };
 
-/** A small shuttle on its own pad beside its Slot's dock; the pad's light tells its status. */
+/**
+ * A small shuttle on its own pad beside its Slot's dock; the pad tells its status in solid colour
+ * and in light. The pad and the shuttle cast shadows.
+ */
 export function createSideSlotObject(
   piece: SideSlotPiece,
   place: Vector3,
@@ -29,8 +32,10 @@ export function createSideSlotObject(
   root.position.copy(place);
   const padMaterial = matteMaterial(resources, WORLD.palette.dock);
   const pad = trackedMesh(resources, MODELS.sideSlotPad(), padMaterial);
+  pad.castShadow = true;
   const shuttleMaterial = matteMaterial(resources, WORLD.palette.hull, WORLD.palette.work);
   const shuttle = trackedMesh(resources, MODELS.sideSlotShuttle(), shuttleMaterial);
+  shuttle.castShadow = true;
   const selectedRing = markRing(resources, WORLD.sizes.padSelectedRing, WORLD.palette.selected);
   selectedRing.position.y = WORLD.sizes.markLift;
   const anchor = new Object3D();
@@ -63,11 +68,10 @@ export function createSideSlotObject(
       color.set(light.color);
       glow.set((light.glow + hovered) * power);
       engines.set(((next.status === 'running' ? WORLD.glow.on : WORLD.glow.off) + hovered) * power);
-      ring.set(marks.selected ? WORLD.glow.mark.selected : 0);
+      ring.set(marks.selected ? WORLD.sign.mark.selected : 0);
     },
     frame(_now, deltaSeconds) {
-      padMaterial.emissive.copy(color.step(deltaSeconds));
-      padMaterial.emissiveIntensity = glow.step(deltaSeconds);
+      showState(padMaterial, color.step(deltaSeconds), glow.step(deltaSeconds));
       shuttleMaterial.emissiveIntensity = engines.step(deltaSeconds);
       selectedRing.material.opacity = ring.step(deltaSeconds);
     },

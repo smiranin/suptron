@@ -15,11 +15,12 @@ import { WORLD } from '../world/world';
 import { createExitPointObject } from './exit-point-object';
 import { createLoopObject } from './loop-object';
 import {
-  lightMaterial,
   markRing,
   matteMaterial,
   paintedMesh,
   setGlow,
+  showState,
+  signMaterial,
   trackedMesh,
 } from './materials';
 import { Resources } from './resources';
@@ -39,7 +40,7 @@ const DOCK_LIGHT: Record<SlotVisualState, { color: number; glow: number }> = {
 /** The colour of the beacon over a dock for each marker. */
 const BEACON_COLOR: Record<NonNullable<SlotPiece['marker']>, number> = {
   waiting: WORLD.palette.waiting,
-  attention: WORLD.palette.failed,
+  attention: WORLD.palette.signal,
 };
 
 /** A Slot's object with the objects of what belongs to it, which it creates and releases. */
@@ -54,17 +55,19 @@ export interface SlotObject extends ViewObject<SlotPiece> {
   readonly exitPoint: ViewObject<ExitPointPiece> | undefined;
 }
 
-/** The light of the route into a dock for each state of its Slot. */
-const ROUTE_LIGHT: Record<SlotVisualState, { color: number; glow: number }> = {
-  pending: { color: WORLD.palette.route, glow: WORLD.glow.route.ahead },
-  running: { color: WORLD.palette.work, glow: WORLD.glow.route.reached },
-  done: { color: WORLD.palette.done, glow: WORLD.glow.route.reached },
-  failed: { color: WORLD.palette.failed, glow: WORLD.glow.route.reached },
+/** The colour of the route into a dock for each state of its Slot, and how opaque it is. */
+const ROUTE_SIGN: Record<SlotVisualState, { color: number; opacity: number }> = {
+  pending: { color: WORLD.palette.route, opacity: WORLD.sign.route.ahead },
+  running: { color: WORLD.palette.work, opacity: WORLD.sign.route.reached },
+  done: { color: WORLD.palette.done, opacity: WORLD.sign.route.reached },
+  failed: { color: WORLD.palette.failed, opacity: WORLD.sign.route.reached },
 };
 
 /**
- * A dock with a ship: the ship is the one its Unit flies, the dock's lights tell the Slot's state,
- * a beam on the ground ties a running dock to the Core, a beacon calls the Commander.
+ * A dock with a ship: the ship is the one its Unit flies, the ring round the dock tells the Slot's
+ * state in solid colour and in light, a band on the ground ties a running dock to the Core, a
+ * beacon calls the Commander: yellow when a Pilot waits, orange in Needs Attention. The dock and
+ * the ship cast shadows; the dock's platform receives them.
  */
 export function createSlotObject(
   piece: SlotPiece,
@@ -79,10 +82,13 @@ export function createSlotObject(
   root.add(body);
 
   const dock = paintedMesh(resources, assets.model('dock'));
+  dock.castShadow = true;
+  dock.receiveShadow = true;
   const lightsMaterial = matteMaterial(resources, WORLD.palette.dockEdge, WORLD.palette.idle);
   const dockLights = trackedMesh(resources, MODELS.dockLights(), lightsMaterial);
   // At work the ship only grows lighter, in its own colours; its dock lights up in the state's.
   const ship = paintedMesh(resources, assets.ship(piece.name), { kind: 'paint' });
+  ship.castShadow = true;
   // The ship's nose points the way the Mission goes round the ring.
   ship.rotation.y = Math.atan2(place.along.x, place.along.z);
   const markHeight = WORLD.sizes.dock.height + WORLD.sizes.markLift;
@@ -90,7 +96,7 @@ export function createSlotObject(
   currentRing.position.y = markHeight;
   const selectedRing = markRing(resources, WORLD.sizes.selectedRing, WORLD.palette.selected);
   selectedRing.position.y = markHeight;
-  const beaconMaterial = lightMaterial(resources, WORLD.palette.waiting);
+  const beaconMaterial = signMaterial(resources, WORLD.palette.waiting);
   const beacon = trackedMesh(resources, MODELS.beacon(), beaconMaterial);
   beacon.position.y = WORLD.sizes.beacon.height;
   const anchor = new Object3D();
@@ -98,7 +104,7 @@ export function createSlotObject(
   body.add(dock, dockLights, ship, currentRing, selectedRing, beacon, anchor);
 
   // The beam lies on the ground from the dock to the Core; both platforms cover its ends.
-  const beamMaterial = lightMaterial(resources, WORLD.palette.work);
+  const beamMaterial = signMaterial(resources, WORLD.palette.work);
   const beam = trackedMesh(resources, MODELS.beam(place.dock), beamMaterial);
   beam.position.y = WORLD.sizes.markLift;
   // Drawn after the ground it lies on, so it is never hidden in it.
@@ -106,7 +112,7 @@ export function createSlotObject(
   root.add(beam);
 
   // The route from the Slot before lights up once the Mission reaches this dock.
-  const routeMaterial = lightMaterial(resources, WORLD.palette.route);
+  const routeMaterial = signMaterial(resources, WORLD.palette.route);
   if (place.route) {
     const { radius, from, to } = place.route;
     const route = trackedMesh(resources, MODELS.routeArc(radius, from, to), routeMaterial);
@@ -154,6 +160,7 @@ export function createSlotObject(
   const selected = new SmoothNumber(0);
   const beaconLevel = new SmoothNumber(0);
   const hoverPhase = piece.index * WORLD.motion.hoverPhaseStep;
+  let marker: SlotPiece['marker'];
   let applied: Look | null = null;
 
   return {
@@ -184,39 +191,43 @@ export function createSlotObject(
       lightColor.set(light.color);
       lightGlow.set((light.glow + hovered) * power);
       shipGlow.set(running ? WORLD.glow.shipRunning * power : 0);
-      const route = ROUTE_LIGHT[next.state];
+      const route = ROUTE_SIGN[next.state];
       routeColor.set(route.color);
-      routeLevel.set(route.glow * power);
+      routeLevel.set(route.opacity * power);
       dockGlow.set(
         ((running ? WORLD.glow.dockRunning : 0) + (marks.hovered ? WORLD.glow.dockHovered : 0)) *
           power,
       );
-      beamLevel.set(running ? WORLD.glow.beam * power : 0);
-      current.set(next.current ? WORLD.glow.mark.current : 0);
+      beamLevel.set(running ? WORLD.sign.beam * power : 0);
+      current.set(next.current ? WORLD.sign.mark.current : 0);
       selected.set(
-        marks.selected ? WORLD.glow.mark.selected : marks.hovered ? WORLD.glow.mark.hovered : 0,
+        marks.selected ? WORLD.sign.mark.selected : marks.hovered ? WORLD.sign.mark.hovered : 0,
       );
       if (next.marker) beaconMaterial.color.setHex(BEACON_COLOR[next.marker]);
-      beaconLevel.set(next.marker ? WORLD.glow.beacon : 0);
+      beaconLevel.set(next.marker ? WORLD.sign.beacon : 0);
+      marker = next.marker;
     },
     frame(now, deltaSeconds) {
-      const { hover, beaconBlink, breathe } = WORLD.motion;
+      const { hover, beaconBlink, breathe, signalPulse } = WORLD.motion;
       ship.position.y =
         WORLD.layout.shipHeight +
         hover.amplitude * (wave(now, hover.periodSeconds, hoverPhase) - 0.5);
       const breath = 1 - breathe.depth * wave(now, breathe.periodSeconds, hoverPhase);
       const shade = lightColor.step(deltaSeconds);
-      lightsMaterial.emissive.copy(shade);
+      showState(lightsMaterial, shade, lightGlow.step(deltaSeconds) * breath);
       setGlow(dock, dockGlow.step(deltaSeconds), shade);
       setGlow(ship, shipGlow.step(deltaSeconds));
-      lightsMaterial.emissiveIntensity = lightGlow.step(deltaSeconds) * breath;
       beamMaterial.opacity = beamLevel.step(deltaSeconds) * breath;
       routeMaterial.color.copy(routeColor.step(deltaSeconds));
       routeMaterial.opacity = routeLevel.step(deltaSeconds) * breath;
       currentRing.material.opacity = current.step(deltaSeconds);
       selectedRing.material.opacity = selected.step(deltaSeconds);
-      beaconMaterial.opacity =
-        beaconLevel.step(deltaSeconds) * wave(now, beaconBlink.periodSeconds);
+      // A waiting Pilot's beacon blinks; in Needs Attention it keeps the beat of the signal.
+      const beat =
+        marker === 'attention'
+          ? 1 - signalPulse.depth * wave(now, signalPulse.periodSeconds)
+          : wave(now, beaconBlink.periodSeconds);
+      beaconMaterial.opacity = beaconLevel.step(deltaSeconds) * beat;
       for (const child of children) child.frame(now, deltaSeconds);
     },
     dispose() {

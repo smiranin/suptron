@@ -1,5 +1,4 @@
 import {
-  AdditiveBlending,
   DoubleSide,
   Mesh,
   MeshBasicMaterial,
@@ -36,18 +35,35 @@ export function matteMaterial(
   );
 }
 
-/** A light that ignores the lights of the scene and adds to what is behind it; starts unseen. */
-export function lightMaterial(resources: Resources, color: ColorRepresentation): MeshBasicMaterial {
+/**
+ * An unlit colour drawn over what is behind it, not added to it, so it reads on bright sand and
+ * at night alike; starts unseen. It is pulled slightly towards the camera, so a sign lying on the
+ * ground never flickers into it.
+ */
+export function signMaterial(resources: Resources, color: ColorRepresentation): MeshBasicMaterial {
+  const { factor, units } = WORLD.sign.polygonOffset;
   return resources.track(
     new MeshBasicMaterial({
       color,
       transparent: true,
       opacity: 0,
       depthWrite: false,
-      blending: AdditiveBlending,
       side: DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: factor,
+      polygonOffsetUnits: units,
     }),
   );
+}
+
+/**
+ * Shows a state on a matte surface: its base colour and its glow together, so the state reads in
+ * daylight, where a glow alone is lost, and in the dark.
+ */
+export function showState(material: MeshStandardMaterial, shade: Color, glow: number): void {
+  material.color.copy(shade);
+  material.emissive.copy(shade);
+  material.emissiveIntensity = glow;
 }
 
 /** A mesh whose geometry is tracked with the object's other resources. */
@@ -59,7 +75,7 @@ export function trackedMesh<M extends MeshStandardMaterial | MeshBasicMaterial>(
   return new Mesh(resources.track(geometry), material);
 }
 
-/** A flat ring on the ground, drawn as light: the mark of the selected or the current element. */
+/** A flat ring on the ground in solid colour: the mark of the selected or the current element. */
 export function markRing(
   resources: Resources,
   size: { inner: number; outer: number },
@@ -68,7 +84,7 @@ export function markRing(
   const ring = trackedMesh(
     resources,
     MODELS.flatRing(size.inner, size.outer),
-    lightMaterial(resources, color),
+    signMaterial(resources, color),
   );
   // Drawn after the ground it lies on, so it is never hidden in it.
   ring.renderOrder = 1;

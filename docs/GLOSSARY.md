@@ -147,7 +147,7 @@ One execution of an Assembly for one Task in the Project's Workspace: a Checkout
 _Avoid_: Job, execution, session, Run (former name)
 
 **Universe**:
-The illustrated picture of a running Mission: the same Assembly the clock draws, shown as a world of objects seen from one fixed angle. What that world is (a station with ships, anything else) is not part of the term.
+The illustrated picture of a running Mission: the same Assembly the clock draws, shown as a world of objects seen from above and aside. The Commander can tilt the view but never turn it around. What that world is (a station with ships, anything else) is not part of the term.
 _Avoid_: Scene, World, Station, 3D view, canvas
 
 **Checkout**:

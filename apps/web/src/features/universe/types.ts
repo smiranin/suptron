@@ -2,7 +2,7 @@ import type { PanelSelection } from '../missions/model/types';
 import type { MissionPicture } from '../missions/picture';
 
 /** Why the Universe could not be drawn from inside the module. */
-export type UniverseFailure = 'no-webgl2' | 'model-load' | 'context-lost';
+export type UniverseFailure = 'no-webgl2' | 'model-load' | 'context-lost' | 'scene-build';
 
 export interface UniverseProps {
   picture: MissionPicture;

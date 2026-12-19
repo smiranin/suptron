@@ -3,6 +3,8 @@ import { cn } from '@suptron/ui/lib/utils';
 import { MonitorOff } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import type { UniverseFailure } from '../../universe';
+// The colours of the loading area only: this file imports nothing, so no three.js comes with it.
+import { LOADING_CSS } from '../../universe/loading';
 import type { PanelSelection } from '../model/types';
 import type { MissionPicture } from '../picture';
 import { MissionClock } from './MissionClock';
@@ -21,6 +23,7 @@ const FAILURE_REASONS: Record<PictureFailure, string> = {
   'no-webgl2': 'this browser has no WebGL 2',
   'model-load': 'a model of the picture did not load',
   'context-lost': 'the browser took its drawing context away',
+  'scene-build': 'its world could not be built',
   'module-load': 'its code did not download',
   crashed: 'it stopped with an error',
 };
@@ -138,11 +141,15 @@ export function MissionPictureArea({
   );
 }
 
-/** The dark area with a note while the Universe's code downloads; not the clock, so nothing jumps. */
+/**
+ * The area in the colour of the Universe's dawn sky, with a note, while its code downloads; not
+ * the clock, so nothing jumps.
+ */
 function UniverseLoading() {
   return (
     <div
-      className="flex size-full items-center justify-center bg-neutral-950 text-sm text-neutral-400"
+      className="flex size-full items-center justify-center text-sm"
+      style={{ background: LOADING_CSS.background, color: LOADING_CSS.text }}
       data-testid="universe-loading"
     >
       Loading the Universe…

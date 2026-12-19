@@ -8,7 +8,7 @@ import type { UniverseProps } from './types';
 import { labelDetail, WORLD, type LabelDetail } from './world/world';
 
 /**
- * The Universe: a picture of the Mission in space, drawn by three.js on a canvas with HTML labels
+ * The Universe: a picture of the Mission as a desert outpost at dawn, drawn by three.js on a canvas with HTML labels
  * over it. The shell creates the scene once, hands it every new picture and selection, and
  * destroys it on unmount; clicks come back through `onSelect`, failures through `onFailure`.
  */
@@ -46,17 +46,23 @@ export function Universe({ picture, selection, onSelect, onFailure }: UniversePr
           return;
         }
         loaded = assets;
-        scene = createUniverseScene({
-          canvas,
-          container,
-          picture: latest.current.picture,
-          selection: latest.current.selection,
-          assets,
-          labelElement: (key) => labelElements.current.get(key) ?? null,
-          onSelect: (next) => latest.current.onSelect(next),
-          onZoom: (zoom) => setDetail(labelDetail(zoom)),
-          onFailure: (failure) => latest.current.onFailure(failure),
-        });
+        try {
+          scene = createUniverseScene({
+            canvas,
+            container,
+            picture: latest.current.picture,
+            selection: latest.current.selection,
+            assets,
+            labelElement: (key) => labelElements.current.get(key) ?? null,
+            onSelect: (next) => latest.current.onSelect(next),
+            onZoom: (zoom) => setDetail(labelDetail(zoom)),
+            onFailure: (failure) => latest.current.onFailure(failure),
+          });
+        } catch (error) {
+          console.error('The world of the Universe could not be built', error);
+          latest.current.onFailure('scene-build');
+          return;
+        }
         sceneRef.current = scene;
       },
       (error: unknown) => {
@@ -88,7 +94,7 @@ export function Universe({ picture, selection, onSelect, onFailure }: UniversePr
     <div
       ref={containerRef}
       className="relative size-full overflow-hidden"
-      style={{ background: WORLD.spaceCss }}
+      style={{ background: WORLD.loadingCss.background }}
       data-testid="mission-universe"
     >
       <div ref={canvasHostRef} className="absolute inset-0" />

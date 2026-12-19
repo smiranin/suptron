@@ -2,7 +2,7 @@
 
 Status: accepted
 
-ADR-0003 put the Mission page on the same clock the Assembly was built on, so that the Commander sees one picture when building and when watching. The Commander now wants the Mission page to be beautiful, not only correct: an illustrated world seen from one fixed angle, the Universe. We decided that the Mission page shows the Universe by default and offers the clock through a switch whose choice is remembered, while the Assembly editor stays on the clock. This knowingly gives up the one-picture principle of ADR-0003 for the time the idea is being tried: the Mission page is where the Commander watches, the editor is where precision and drag-and-drop matter, and trying the idea on one page costs far less than on two.
+ADR-0003 put the Mission page on the same clock the Assembly was built on, so that the Commander sees one picture when building and when watching. The Commander now wants the Mission page to be beautiful, not only correct: an illustrated world seen from above and aside, the Universe. We decided that the Mission page shows the Universe by default and offers the clock through a switch whose choice is remembered, while the Assembly editor stays on the clock. This knowingly gives up the one-picture principle of ADR-0003 for the time the idea is being tried: the Mission page is where the Commander watches, the editor is where precision and drag-and-drop matter, and trying the idea on one page costs far less than on two.
 
 ## Considered Options
 

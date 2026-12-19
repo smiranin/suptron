@@ -19,7 +19,7 @@ The table of contents of this knowledge base: one line per document. `GLOSSARY.m
 - adr/0013-export-and-import.md: Configuration moves between machines and people only as an Export file
 - adr/0014-universe-beside-the-clock.md: Show a running Mission as a Universe, and keep the clock for the Assembly editor
 - adr/0015-three-js-in-one-module.md: Draw the Universe with three.js, kept inside one module, with no engine-neutral adapter
-- adr/0016-a-fleet-not-a-robot.md: The first Universe is a fleet around a monolith, because that is what free models can build
+- adr/0016-a-fleet-not-a-robot.md: The Universe is a fleet on a desert outpost, because that is what free models can build
 - adr/0017-three-js-without-a-react-layer.md: Drive three.js directly, with no React layer between the application and the scene
 - adr/0018-one-picture-model-for-every-view.md: One immutable picture model feeds every view of a Mission; nothing is flagged or cached
 - adr/0019-a-remote-is-a-window-into-a-base.md: A Remote is a window into a Base: a separate, limited view, and the only one seen from the network

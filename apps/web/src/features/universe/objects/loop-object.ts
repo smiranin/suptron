@@ -4,7 +4,7 @@ import { sameLook, type Look } from '../scene/compare';
 import type { LoopPlace } from '../scene/layout';
 import { MODELS } from '../world/models';
 import { WORLD } from '../world/world';
-import { lightMaterial, trackedMesh } from './materials';
+import { signMaterial, trackedMesh } from './materials';
 import { Resources } from './resources';
 import { powerFactor, SmoothNumber } from './smooth';
 import type { Ambience, Marks, ViewObject } from './view-object';
@@ -13,14 +13,15 @@ import type { Ambience, Marks, ViewObject } from './view-object';
 const FLASH_COLOR = new Color(WORLD.palette.loopFired);
 
 /**
- * A band of light on the ground from a looping Slot back to its target, bowing in towards the Core. It flashes when the Loop fires: for as
- * long as the world says after `firedAt`, so a reload in the middle of a flash shows the rest of it.
+ * A band on the ground from a looping Slot back to its target, bowing in towards the Core. It
+ * flashes when the Loop fires: for as long as the world says after `firedAt`, so a reload in the
+ * middle of a flash shows the rest of it.
  */
 export function createLoopObject(piece: LoopPiece, place: LoopPlace): ViewObject<LoopPiece> {
   const resources = new Resources();
   const root = new Group();
   const curve = new CubicBezierCurve3(place.from, place.control1, place.control2, place.to);
-  const material = lightMaterial(resources, WORLD.palette.loop);
+  const material = signMaterial(resources, WORLD.palette.loop);
   const arc = trackedMesh(
     resources,
     MODELS.loopBand(curve.getPoints(WORLD.sizes.loop.segments)),
@@ -49,7 +50,7 @@ export function createLoopObject(piece: LoopPiece, place: LoopPlace): ViewObject
       applied = look;
       firedAt = next.firedAt;
       power = powerFactor(ambience.power);
-      rest.set(WORLD.glow.loop.rest * power);
+      rest.set(WORLD.sign.loop.rest * power);
     },
     frame(now, deltaSeconds) {
       const level = rest.step(deltaSeconds);
@@ -57,7 +58,7 @@ export function createLoopObject(piece: LoopPiece, place: LoopPlace): ViewObject
       const flash =
         since >= 0 && since < WORLD.motion.loopFlashMs ? 1 - since / WORLD.motion.loopFlashMs : 0;
       material.color.setHex(WORLD.palette.loop).lerp(FLASH_COLOR, flash);
-      material.opacity = Math.min(1, level + flash * WORLD.glow.loop.fired * power);
+      material.opacity = Math.min(1, level + flash * WORLD.sign.loop.fired * power);
     },
     dispose() {
       resources.dispose();

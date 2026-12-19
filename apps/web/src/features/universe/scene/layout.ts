@@ -36,8 +36,13 @@ export interface UniverseLayout {
   slots: ReadonlyMap<string, SlotPlace>;
   /** By the name of the looping Slot; a Loop whose target is not in the Assembly has none. */
   loops: ReadonlyMap<string, LoopPlace>;
-  /** A sphere on the ground that holds everything, for fitting the whole Assembly into view. */
+  /**
+   * A circle on the ground through the farthest placed thing, for fitting the whole Assembly into
+   * view; the framing keeps its own room at the edges of the frame.
+   */
   bounds: { center: Vector3; radius: number };
+  /** The radius of the flat ground around the centre: everything placed stands inside it. */
+  flatRadius: number;
 }
 
 /** The radius of the ring of docks: it grows with the number of Slots. */
@@ -137,6 +142,7 @@ export function layoutUniverse(picture: MissionPicture): UniverseLayout {
     radius,
     slots,
     loops,
-    bounds: { center: new Vector3(0, 0, 0), radius: reach + WORLD.layout.fitMargin },
+    bounds: { center: new Vector3(0, 0, 0), radius: reach },
+    flatRadius: reach + WORLD.layout.flatMargin,
   };
 }
